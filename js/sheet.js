@@ -758,6 +758,15 @@
       const el = document.getElementById('rw-result');
       if (el) el.textContent = `${attr}: ${roll} ${mod >= 0 ? '+' : ''}${mod} = ${total}`;
     }
+    function longRest() {
+      const max = document.getElementById('tpmax').value;
+      const tpakt = document.getElementById('tpakt');
+      const tptemp = document.getElementById('tptemp');
+      if (tpakt) tpakt.value = max || 0;
+      if (tptemp) tptemp.value = 0;
+      save();
+    }
+
     function toggleInspiration() {
       const box = document.getElementById('inspiration-box');
       box.classList.toggle('active');
