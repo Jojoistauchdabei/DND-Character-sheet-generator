@@ -236,6 +236,17 @@
     }
     .skill-expert.active { background: var(--accent); color: var(--button-text); opacity: 1; }
 
+    .skill-roll {
+      margin-left: 6px;
+      padding: 0 4px;
+      font-size: 11px;
+      cursor: pointer;
+      border: 1px solid var(--accent);
+      background: var(--surface-strong);
+      color: var(--accent);
+      border-radius: 2px;
+    }
+    .skill-roll:hover { background: var(--accent); color: var(--button-text); }
     .checkbox-field {
       display: flex;
       align-items: center;

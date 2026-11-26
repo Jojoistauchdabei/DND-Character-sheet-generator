@@ -298,12 +298,37 @@
       drawBox(p1, margin + (row4W + gap) * 2, y, row4W, 32, 'TP Temporaer', data['tptemp']);
 
       y += 50;
+      drawSectionTitle(p1, 'Rettungswuerfe', y);
+      y += 16;
+      const rwH = 60;
+      const rwColW = (contentW - gap) / 2;
+      const rwAttrs = ['STR', 'GES', 'KON', 'INT', 'WEI', 'CHA'];
+      const lineSize = 9;
+      const lineHeight = 12;
+      const drawRwColumn = (x, yTop, keys) => {
+        p1.drawRectangle({ x, y: yFromTop(p1, yTop) - rwH, width: rwColW, height: rwH, borderColor: colors.border, borderWidth: 1, color: colors.panel });
+        keys.forEach((k, idx) => {
+          const profLevel = (typeof savingThrowProfs !== 'undefined' && savingThrowProfs && savingThrowProfs[k]) || 0;
+          const profBonus = profLevel === 2 ? prof * 2 : profLevel === 1 ? prof : 0;
+          const bonus = getMod(attrs[k]) + profBonus;
+          const label = k;
+          const labelText = fitText(label, rwColW - 54, lineSize, font);
+          drawTextTop(p1, labelText, x + 6, yTop + 6 + idx * lineHeight, lineSize, font, colors.ink);
+          const bonusText = fmtMod(bonus);
+          const bonusWidth = fontBold.widthOfTextAtSize(bonusText, lineSize);
+          drawTextTop(p1, bonusText, x + rwColW - 18 - bonusWidth, yTop + 6 + idx * lineHeight, lineSize, fontBold, colors.accent);
+          const mark = profLevel === 2 ? 'E' : profLevel === 1 ? 'P' : '';
+          if (mark) drawTextTop(p1, mark, x + rwColW - 12, yTop + 6 + idx * lineHeight, lineSize, fontBold, colors.accent);
+        });
+      };
+      drawRwColumn(margin, y, rwAttrs.slice(0, 3));
+      drawRwColumn(margin + rwColW + gap, y, rwAttrs.slice(3));
+      y += rwH + 16;
+
       drawSectionTitle(p1, 'Fertigkeiten', y);
       y += 16;
       const listH = 160;
       const colW = (contentW - gap) / 2;
-      const lineSize = 9;
-      const lineHeight = 12;
       const drawSkillColumn = (x, yTop, skills) => {
         p1.drawRectangle({ x, y: yFromTop(p1, yTop) - listH, width: colW, height: listH, borderColor: colors.border, borderWidth: 1, color: colors.panel });
         skills.forEach((s, idx) => {

@@ -61,8 +61,32 @@
       return normalized;
     }
 
-    let skillProfs = normalizeSkillProfs();
+    const savingThrows = [
+    { name: "Stärke", attr: "STR" }, { name: "Geschicklichkeit", attr: "GES" },
+    { name: "Konstitution", attr: "KON" }, { name: "Intelligenz", attr: "INT" },
+    { name: "Weisheit", attr: "WEI" }, { name: "Charisma", attr: "CHA" },
+  ];
 
+  function normalizeSavingThrowProfs(raw) {
+    const normalized = {};
+    savingThrows.forEach(s => {
+      let v = raw && raw[s.attr];
+      if (v === true) v = 1;
+      if (v === false || v == null) v = 0;
+      if (typeof v === 'string') {
+        const parsed = parseInt(v, 10);
+        v = Number.isNaN(parsed) ? 0 : parsed;
+      }
+      if (typeof v !== 'number') v = 0;
+      v = Math.max(0, Math.min(2, v));
+      normalized[s.attr] = v;
+    });
+    return normalized;
+  }
+
+  let savingThrowProfs = normalizeSavingThrowProfs();
+
+  let skillProfs = normalizeSkillProfs();
     const getMod = (v) => Math.floor((v - 10) / 2);
     const getProf = (lvl) => 2 + Math.floor((lvl - 1) / 4);
     const fmtMod = (v) => v >= 0 ? `+${v}` : `${v}`;

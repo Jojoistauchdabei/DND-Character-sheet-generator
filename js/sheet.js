@@ -101,6 +101,16 @@
         skillList.appendChild(div);
       });
 
+      const rwList = document.getElementById('rettungswuerfe-list');
+      if (rwList) {
+        savingThrows.forEach(s => {
+          const div = document.createElement('div');
+          div.className = 'skill-item';
+          div.id = `savingthrow-${s.attr}`;
+          div.onclick = () => toggleSavingThrow(s.attr);
+          rwList.appendChild(div);
+        });
+      }
       for (let i = 0; i < 10; i++) {
         const div = document.createElement('div');
         div.style.marginBottom = '4px';
@@ -202,6 +212,7 @@
         }
       });
       data.skillProfs = skillProfs;
+      data.savingThrowProfs = savingThrowProfs;
       data.inspiration = document.getElementById('inspiration-box').classList.contains('active');
       return data;
     }
@@ -210,6 +221,9 @@
        if (!data || typeof data !== 'object') return;
        if (data.skillProfs) {
         skillProfs = normalizeSkillProfs(data.skillProfs);
+      }
+      if (data.savingThrowProfs) {
+        savingThrowProfs = normalizeSavingThrowProfs(data.savingThrowProfs);
       }
       setAussehenBild('');
       setKarteBild('');
@@ -389,6 +403,7 @@
       setKarteBild('');
       setInvRowCount(INV_MIN_ROWS);
       skillProfs = normalizeSkillProfs();
+      savingThrowProfs = normalizeSavingThrowProfs();
       document.getElementById('inspiration-box').classList.remove('active');
     }
 
@@ -695,9 +710,28 @@
         }
       });
 
+      savingThrows.forEach(s => {
+        const attrKey = s.attr;
+        const profLevel = savingThrowProfs[attrKey] || 0;
+        const profBonus = profLevel === 2 ? getProf(lvl) * 2 : profLevel === 1 ? getProf(lvl) : 0;
+        const mod = getMod(attrs[attrKey]) + profBonus;
+        const el = document.getElementById(`savingthrow-${attrKey}`);
+        if (el) {
+          const isProf = profLevel >= 1;
+          const isExpert = profLevel === 2;
+          el.innerHTML = `
+            <div class="dot ${isProf ? 'checked' : ''}"></div>
+            <div class="skill-name">${s.name}</div>
+            <div class="skill-attr">(${s.attr})</div>
+            <div class="skill-bonus">${fmtMod(mod)}</div>
+            <div class="skill-expert ${isExpert ? 'active' : ''}">E</div>
+            <button type="button" class="skill-roll" onclick="event.stopPropagation(); rollSavingThrow('${attrKey}')">🎲</button>
+          `;
+        }
+      });
+
       save();
     }
-
     function toggleSkill(name) {
       const current = skillProfs[name] || 0;
       const next = (current + 1) % 3;
@@ -705,6 +739,25 @@
       updateCalcs();
     }
 
+    function toggleSavingThrow(attr) {
+      const current = savingThrowProfs[attr] || 0;
+      const next = (current + 1) % 3;
+      savingThrowProfs[attr] = next;
+      updateCalcs();
+    }
+
+    function rollSavingThrow(attr) {
+      const lvl = Math.min(20, Math.max(1, parseInt(document.getElementById('stufe').value) || 1));
+      const attrInputId = attrMap[attr];
+      const attrValue = parseInt(document.getElementById(attrInputId).value) || 0;
+      const profLevel = savingThrowProfs[attr] || 0;
+      const profBonus = profLevel === 2 ? getProf(lvl) * 2 : profLevel === 1 ? getProf(lvl) : 0;
+      const mod = getMod(attrValue) + profBonus;
+      const roll = 1 + Math.floor(Math.random() * 20);
+      const total = roll + mod;
+      const el = document.getElementById('rw-result');
+      if (el) el.textContent = `${attr}: ${roll} ${mod >= 0 ? '+' : ''}${mod} = ${total}`;
+    }
     function toggleInspiration() {
       const box = document.getElementById('inspiration-box');
       box.classList.toggle('active');
