@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#8b5a2b">
+  <meta name="theme-color" content="#f3ede3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141113" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,34 +14,101 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <title>D&D 5E Charakterbogen</title>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Crimson+Text&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>⚔ D&D CHARAKTERBOGEN ⚔</h1>
-      <div class="buttons">
-        <button onclick="location.href='wiki.html'">📖 Wiki-Seite</button>
-        <button onclick="exportJSON()">⬇ Export JSON</button>
-        <button onclick="document.getElementById('importFile').click()">⬆ Import JSON</button>
-        <button onclick="exportPDF()">⬇ Export PDF</button>
-        <button onclick="document.getElementById('importPdfFile').click()">⬆ Import PDF</button>
-        <input id="importFile" type="file" accept=".json" onchange="importJSON(event)" style="display: none;">
-        <input id="importPdfFile" type="file" accept=".pdf,application/pdf" onchange="importPDF(event)" style="display: none;">
-        <span class="version-tag">BUILD 11.11.2026-14</span>
-        <span id="authStatus" class="auth-status"></span>
+  <div class="app">
+    <aside class="sidebar" aria-label="Navigation">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="" class="brand-mark" width="36" height="36">
+        <div>
+          <div class="brand-title">Charakterbogen</div>
+          <div class="brand-sub">D&amp;D 5E</div>
+        </div>
       </div>
-    </div>
 
-    <div class="slot-bar">
-      <label style="margin-bottom: 0;">Charakter</label>
-      <select id="charSlots" onchange="switchSlot(this.value)"></select>
-      <button type="button" onclick="newSlot()">+ Neu</button>
-      <button type="button" onclick="deleteSlot()">Löschen</button>
-    </div>
+      <div class="slot-bar">
+        <label for="charSlots">Aktiver Charakter</label>
+        <select id="charSlots" onchange="switchSlot(this.value)"></select>
+        <div class="slot-actions">
+          <button type="button" onclick="newSlot()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            Neu
+          </button>
+          <button type="button" class="inactive" onclick="deleteSlot()">Löschen</button>
+        </div>
+      </div>
 
-    <div class="nav" id="nav"></div>
+      <nav class="nav" id="nav" aria-label="Seiten"></nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-section-label">Datei</div>
+        <div class="file-actions">
+          <button type="button" class="ghost-button" onclick="exportJSON()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V3M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+            JSON exportieren
+          </button>
+          <button type="button" class="ghost-button" onclick="document.getElementById('importFile').click()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M17 8l-5-5-5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+            JSON importieren
+          </button>
+          <button type="button" class="ghost-button" onclick="exportPDF()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/></svg>
+            PDF exportieren
+          </button>
+          <button type="button" class="ghost-button" onclick="document.getElementById('importPdfFile').click()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v6M9 15l3-3 3 3"/></svg>
+            PDF importieren
+          </button>
+          <button type="button" class="ghost-button" onclick="location.href='wiki.html'">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            Wiki-Seite
+          </button>
+        </div>
+        <input id="importFile" type="file" accept=".json" onchange="importJSON(event)" hidden>
+        <input id="importPdfFile" type="file" accept=".pdf,application/pdf" onchange="importPDF(event)" hidden>
+        <div id="authStatus" class="auth-status"></div>
+        <span class="version-tag">BUILD 11.11.2026-14</span>
+      </div>
+    </aside>
+
+    <main class="container">
+    <section class="hero" aria-label="Charakterübersicht">
+      <div class="hero-id">
+        <div class="hero-avatar" id="heroAvatar" aria-hidden="true"><span id="heroInitials">?</span></div>
+        <div class="hero-text">
+          <p class="hero-eyebrow" id="heroEyebrow">Stufe 1</p>
+          <h1 class="hero-name" id="heroName">Unbenannter Held</h1>
+          <p class="hero-sub" id="heroSub">Volk, Klasse und Hintergrund festlegen</p>
+        </div>
+      </div>
+      <dl class="hero-stats">
+        <div class="hero-stat"><dt>RK</dt><dd id="heroAc">10</dd></div>
+        <div class="hero-stat"><dt>Initiative</dt><dd id="heroInit">+0</dd></div>
+        <div class="hero-stat"><dt>Bewegung</dt><dd id="heroSpeed">0 m</dd></div>
+        <div class="hero-stat"><dt>Übung</dt><dd id="heroProf">+2</dd></div>
+      </dl>
+      <div class="hero-hp">
+        <div class="hero-hp-head">
+          <span class="hero-hp-label">Trefferpunkte</span>
+          <span class="hero-hp-text" id="heroHpText">0 / 0</span>
+        </div>
+        <div class="hero-hp-bar" role="progressbar" aria-label="Trefferpunkte" aria-valuemin="0" id="heroHpBar">
+          <div class="hero-hp-fill" id="heroHpFill"></div>
+          <div class="hero-hp-temp" id="heroHpTemp"></div>
+        </div>
+        <div class="hero-hp-actions">
+          <label class="sr-only" for="heroHpAmount">Betrag</label>
+          <input type="number" id="heroHpAmount" min="1" value="1" inputmode="numeric">
+          <button type="button" onclick="heroAdjustHp(-1)">Schaden</button>
+          <button type="button" class="inactive" onclick="heroAdjustHp(1)">Heilen</button>
+        </div>
+      </div>
+    </section>
+
 
     <!-- SEITE 1 -->
     <div class="page active" id="page1">
@@ -81,53 +149,56 @@
 
       <div class="grid6">
         <div class="attr-tile">
-          <div class="attr-tile-name">Stärke</div>
-          <input type="number" id="stärke" min="1" max="30" value="0" onchange="save(); updateCalcs()">
-          <div class="attr-tile-name" style="margin-top: 4px;">STR</div>
+          <div class="attr-tile-abbr">STR</div>
           <div class="attr-tile-mod" id="mod-STR">+0</div>
+          <input aria-label="Stärke Wert" type="number" id="stärke" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <div class="attr-tile-name">Stärke</div>
         </div>
         <div class="attr-tile">
-          <div class="attr-tile-name">Geschicklichkeit</div>
-          <input type="number" id="geschicklichkeit" min="1" max="30" value="0" onchange="save(); updateCalcs()">
-          <div class="attr-tile-name" style="margin-top: 4px;">GES</div>
+          <div class="attr-tile-abbr">GES</div>
           <div class="attr-tile-mod" id="mod-GES">+0</div>
+          <input aria-label="Geschicklichkeit Wert" type="number" id="geschicklichkeit" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <div class="attr-tile-name">Geschicklichkeit</div>
         </div>
         <div class="attr-tile">
-          <div class="attr-tile-name">Konstitution</div>
-          <input type="number" id="konstitution" min="1" max="30" value="0" onchange="save(); updateCalcs()">
-          <div class="attr-tile-name" style="margin-top: 4px;">KON</div>
+          <div class="attr-tile-abbr">KON</div>
           <div class="attr-tile-mod" id="mod-KON">+0</div>
+          <input aria-label="Konstitution Wert" type="number" id="konstitution" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <div class="attr-tile-name">Konstitution</div>
         </div>
         <div class="attr-tile">
-          <div class="attr-tile-name">Intelligenz</div>
-          <input type="number" id="intelligenz" min="1" max="30" value="0" onchange="save(); updateCalcs()">
-          <div class="attr-tile-name" style="margin-top: 4px;">INT</div>
+          <div class="attr-tile-abbr">INT</div>
           <div class="attr-tile-mod" id="mod-INT">+0</div>
+          <input aria-label="Intelligenz Wert" type="number" id="intelligenz" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <div class="attr-tile-name">Intelligenz</div>
         </div>
         <div class="attr-tile">
-          <div class="attr-tile-name">Weisheit</div>
-          <input type="number" id="weisheit" min="1" max="30" value="0" onchange="save(); updateCalcs()">
-          <div class="attr-tile-name" style="margin-top: 4px;">WEI</div>
+          <div class="attr-tile-abbr">WEI</div>
           <div class="attr-tile-mod" id="mod-WEI">+0</div>
+          <input aria-label="Weisheit Wert" type="number" id="weisheit" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <div class="attr-tile-name">Weisheit</div>
         </div>
         <div class="attr-tile">
-          <div class="attr-tile-name">Charisma</div>
-          <input type="number" id="charisma" min="1" max="30" value="0" onchange="save(); updateCalcs()">
-          <div class="attr-tile-name" style="margin-top: 4px;">CHA</div>
+          <div class="attr-tile-abbr">CHA</div>
           <div class="attr-tile-mod" id="mod-CHA">+0</div>
+          <input aria-label="Charisma Wert" type="number" id="charisma" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <div class="attr-tile-name">Charisma</div>
         </div>
       </div>
 
       <div class="grid2">
         <div class="box">
-          <div style="display: flex; gap: 8px; margin-bottom: 12px;">
-            <div style="flex: 1;">
+          <div class="quick-row">
+            <div class="quick-cell">
               <label>Inspiration</label>
-              <div style="width: 28px; height: 28px; cursor: pointer;" id="inspiration-box" onclick="toggleInspiration()"></div>
+              <div id="inspiration-box" role="button" tabindex="0" aria-label="Inspiration umschalten" onclick="toggleInspiration()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleInspiration(); }"></div>
             </div>
-            <div style="flex: 1;">
+            <div class="quick-cell">
               <label>Übungsbonus</label>
-              <div style="font-family: 'Cinzel', serif; font-size: 18px; font-weight: bold; color: var(--accent); margin-top: 4px;" id="prof-bonus">+2</div>
+              <div class="prof-value" id="prof-bonus">+2</div>
+            </div>
+            <div class="quick-cell quick-cell-end">
+              <button type="button" class="inactive" onclick="longRest()">Lange Rast</button>
             </div>
           </div>
 
@@ -208,9 +279,7 @@
               <input type="number" id="tptemp" min="0" value="0" onchange="save()">
             </div>
           </div>
-          <div style="margin-top: 8px; text-align: center;">
-            <button type="button" onclick="longRest()">🌙 Lange Rast</button>
-          </div>
+
 
           <div class="divider">
             <div class="divider-line"></div>
@@ -590,6 +659,7 @@
       </div>
     </div>
 
+    </main>
   </div>
 
   <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
@@ -603,6 +673,7 @@
   <script src="js/dm.js"></script>
   <script src="js/main.js"></script>
   <script src="js/admin.js"></script>
+  <script src="js/ui.js"></script>
   <div id="editorOverlay" class="editor-overlay" onclick="if (event.target === this) closeTextEditor()">
     <div class="editor-modal">
       <div class="editor-header">
