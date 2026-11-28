@@ -78,14 +78,23 @@
 
     function init() {
       const nav = document.getElementById('nav');
+      const navIcons = {
+        1: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+        2: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+        3: '<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72M14 7l3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/>',
+        4: '<path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 10h8M8 18h8M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
+        DM: '<path d="M11.56 3.27a.5.5 0 0 1 .88 0l2.95 5.6a1 1 0 0 0 1.52.3l4.27-3.67a.5.5 0 0 1 .8.52l-2.83 10.25a1 1 0 0 1-.96.73H5.81a1 1 0 0 1-.96-.73L2.02 6.02a.5.5 0 0 1 .8-.52l4.27 3.67a1 1 0 0 0 1.52-.3zM5 21h14"/>',
+        ADMIN: '<path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>',
+      };
       const pages = [
-        { n: 1, t: 'Seite 1' }, { n: 2, t: 'Seite 2' }, { n: 3, t: 'Seite 3' }, { n: 4, t: 'Seite 4' },
-        { n: 'DM', t: '⚔ DM-Modus', dm: true },
+        { n: 1, t: 'Werte & Kampf' }, { n: 2, t: 'Herkunft' }, { n: 3, t: 'Zauber' }, { n: 4, t: 'Inventar' },
+        { n: 'DM', t: 'DM-Modus', dm: true },
         { n: 'ADMIN', t: 'Admin' },
       ];
       pages.forEach(p => {
         const btn = document.createElement('button');
-        btn.textContent = p.t;
+        btn.type = 'button';
+        btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24">${navIcons[p.n]}</svg><span>${p.t}</span>`;
         btn.onclick = () => showPage(p.n);
         if (p.dm) btn.classList.add('dm-btn');
         if (p.n === 1) btn.classList.add('active');
