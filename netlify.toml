@@ -1,0 +1,9 @@
+# Only decides WHETHER Netlify deploys. The publish directory and build command
+# stay in the Netlify dashboard; do not add them here without checking those.
+#
+# Exit code 0 = skip the deploy, anything else = deploy.
+# Skips only if every file changed since the last built commit is listed below.
+# If anything is unclear (missing or equal commit refs, git error), it deploys.
+# Without a build cache Netlify sets both refs to the same commit, hence the != check.
+[build]
+  ignore = '[ -n "$CACHED_COMMIT_REF" ] && [ -n "$COMMIT_REF" ] && [ "$CACHED_COMMIT_REF" != "$COMMIT_REF" ] && git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- . ":(exclude)src-tauri" ":(exclude).github" ":(exclude)supabase" ":(exclude,glob)supabase-*.sql" ":(exclude)README.md" ":(exclude)wrangler.jsonc" ":(exclude).assetsignore" || false'
