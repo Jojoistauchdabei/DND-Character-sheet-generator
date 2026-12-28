@@ -21,6 +21,12 @@
   const dirty = new Set();
   const ownEcho = new Map();
   const ownDeleteEcho = new Map();
+  /* Zuletzt bekannter Cloud-Inhalt je Slot. Nur im Speicher: ein gespeicherter
+   * Wert koennte nach einem Kontowechsel noetige Uploads ueberspringen. */
+  const known = new Map();
+  const inFlight = new Map();
+  let knownDm = null;
+  let dmInFlight = null;
 
   function readMeta() {
     try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch (e) { return {}; }
@@ -38,6 +44,20 @@
   }
   function safeDmState() {
     try { return JSON.parse(localStorage.getItem('dndDM_HP') || '{}'); } catch (e) { return {}; }
+  }
+  function isDataObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  /* JSON mit sortierten Schluesseln, weil jsonb die Reihenfolge aendert. */
+  function canon(v) {
+    return JSON.stringify(v, (k, x) => isDataObject(x)
+      ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x);
+  }
+  function contentKey(name, data) { return canon([String(name || ''), data]); }
+  function localKey(id) {
+    const raw = L.readSlotRaw(id);
+    try {
+      const data = JSON.parse(raw);
+      return isDataObject(data) ? contentKey(slotNameOf(raw).slice(0, 120), data) : null;
+    } catch (e) { return null; }
   }
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -114,8 +134,16 @@
 
   async function pushDm() {
     dmDirty = false;
-    const dmPayload = safeDmState();
-    const { error, data: pushedDmRows } = await client.from('dm_state').upsert({ user_id: user.id, data: (dmPayload && typeof dmPayload === 'object' && !Array.isArray(dmPayload)) ? dmPayload : {} }).select('updated_at');
+    const dmState = safeDmState();
+    const dmPayload = isDataObject(dmState) ? dmState : {};
+    const key = canon(dmPayload);
+    if (!dmInFlight && knownDm === key) return;
+    const push = dmInFlight = {};
+    knownDm = null;
+    const { error, data: pushedDmRows } = await client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at');
+    const latest = dmInFlight === push;
+    if (latest) dmInFlight = null;
+    knownDm = latest && !error ? key : null;
     if (error) {
       dmDirty = true;
       console.warn('DM-Sync fehlgeschlagen:', error.message);
@@ -141,12 +169,21 @@
       try { payload = JSON.parse(raw); } catch (e) { return; }
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
+      const key = contentKey(safeName, payload);
+      if (!inFlight.has(id) && known.get(id) === key) return;
+      // Vor dem Senden vergessen: geht nur die Antwort verloren, ist der Cloud-Stand unklar.
+      const push = { key };
+      inFlight.set(id, push);
+      known.delete(id);
       const { error, data: pushedRows } = await client.from('sheets').upsert({
         user_id: user.id,
         slot_id: id,
         name: safeName,
         data: payload,
       }).select('slot_id,updated_at');
+      const latest = inFlight.get(id) === push;
+      if (latest) inFlight.delete(id);
+      if (latest && !error) known.set(id, key); else known.delete(id);
       if (error) {
         failed.add(id);
         console.warn('Cloud-Sync (Slot ' + id + ') fehlgeschlagen:', error.message);
@@ -172,6 +209,8 @@
   /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live). */
   function adoptRemoteRow(row) {
     if (!row || !isValidSlotId(row.slot_id)) return { touched: false, indexChanged: false };
+    // Realtime laesst bei Aenderungen ueber 1 MB grosse Felder weg: solche Zeilen nie uebernehmen.
+    if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
     const slotId = row.slot_id;
     const iso = row.updated_at || '';
     let touched = false;
@@ -187,12 +226,14 @@
     }
     const metaIso = (readMeta().slots || {})[slotId] || '';
     if (!iso || new Date(iso) > new Date(metaIso || 0)) {
-      const payload = (row.data && typeof row.data === 'object' && !Array.isArray(row.data)) ? row.data : {};
-      L.writeSlot(slotId, payload);
+      L.writeSlot(slotId, row.data);
       markSlotUpdated(slotId, iso);
+      known.set(slotId, localKey(slotId));
       if (slotId === L.getActiveSlotId()) touched = true;
     } else {
-      dirty.add(slotId);
+      if (+new Date(iso) === +new Date(metaIso)) known.set(slotId, contentKey(row.name, row.data));
+      else known.delete(slotId);
+      if (known.get(slotId) !== localKey(slotId)) dirty.add(slotId);
     }
     if (indexChanged) {
       L.setSlotIndex(idx);
@@ -204,6 +245,7 @@
   /* Remote-Gerät hat einen Slot gelöscht. Lokal mitlöschen, außer wenn hier
    * ungesendete Änderungen liegen (die werden danach wieder hochgeladen). */
   function processRemoteDelete(slotId) {
+    known.delete(slotId);
     if (!isValidSlotId(slotId) || dirty.has(slotId)) return;
     const idx = L.getSlotIndex();
     const rest = idx.filter(s => s.id !== slotId);
@@ -227,13 +269,22 @@
     }
   }
 
+  /* Aktiven Slot neu laden. updateCalcs() speichert dabei; war der Slot vorher
+   * gleich dem Cloud-Stand, ist das keine echte Aenderung und kein Upload noetig. */
+  function reloadActive() {
+    const id = L.getActiveSlotId();
+    const clean = known.has(id) && known.get(id) === localKey(id);
+    if (typeof resetForm === 'function') resetForm();
+    L.load();
+    if (typeof updateCalcs === 'function') updateCalcs();
+    if (!clean) return;
+    known.set(id, localKey(id));
+    const push = inFlight.get(id);
+    if (!push || push.key === known.get(id)) dirty.delete(id);
+  }
+
   function applyRemoteActive(row) {
-    const res = adoptRemoteRow(row);
-    if (res.touched) {
-      if (typeof resetForm === 'function') resetForm();
-      L.load();
-      if (typeof updateCalcs === 'function') updateCalcs();
-    }
+    if (adoptRemoteRow(row).touched) reloadActive();
   }
 
   /* ---- Realtime (Live-Sync über WebSocket) -------------------------------- */
@@ -268,16 +319,18 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_state', filter: userFilter }, (payload) => {
         try {
           const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
-          if (!row || !row.data) return;
+          if (payload.eventType === 'DELETE') knownDm = null;
+          if (!row || !isDataObject(row.data)) return;
           if (String(row.updated_at || '') === String(dmEcho)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
           const m = readMeta();
           if (row.updated_at && new Date(row.updated_at) > new Date(m.dm || 0)) {
             try {
-              localStorage.setItem('dndDM_HP', JSON.stringify((row.data && typeof row.data === 'object') ? row.data : {}));
+              localStorage.setItem('dndDM_HP', JSON.stringify(row.data));
             } catch (e) {}
             markDmUpdated(row.updated_at);
+            knownDm = canon(row.data);
             document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
-          }
+          } else knownDm = null;
         } catch (e) {
           console.warn('Live-Sync (dm) Fehler:', (e && e.message) || e);
         }
@@ -317,7 +370,7 @@
       if (r.touched) activeTouched = true;
     });
 
-    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) dirty.add(s.id); });
+    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) { known.delete(s.id); dirty.add(s.id); } });
     const idx = L.getSlotIndex();
     if (!L.getActiveSlotId() && idx.length > 0) {
       L.setActiveSlotId(idx[0].id);
@@ -327,26 +380,25 @@
     let dmTouched = false;
     try {
       const { data: dmRow, error: dmErr } = await client.from('dm_state').select('data,updated_at').maybeSingle();
-      if (!dmErr) {
+      if (!dmErr && (!dmRow || isDataObject(dmRow.data))) {
         const metaIso = m.dm || '';
         if (dmRow && dmRow.updated_at && new Date(dmRow.updated_at) > new Date(metaIso || 0)) {
           try {
-            localStorage.setItem('dndDM_HP', JSON.stringify((dmRow.data && typeof dmRow.data === 'object') ? dmRow.data : {}));
+            localStorage.setItem('dndDM_HP', JSON.stringify(dmRow.data));
           } catch (e) {}
           markDmUpdated(dmRow.updated_at);
+          knownDm = canon(dmRow.data);
           dmTouched = true;
         } else {
+          const same = dmRow && +new Date(dmRow.updated_at) === +new Date(readMeta().dm);
+          knownDm = same ? canon(dmRow.data) : null;
           dmDirty = true;
         }
       }
     } catch (e) {}
 
     L.renderSlotOptions();
-    if (activeTouched) {
-      if (typeof resetForm === 'function') resetForm();
-      L.load();
-      if (typeof updateCalcs === 'function') updateCalcs();
-    }
+    if (activeTouched) reloadActive();
     if (dmTouched) document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
 
     if ([...dirty].length || dmDirty) schedulePush();
@@ -367,6 +419,10 @@
     user = null;
     dirty.clear();
     dmDirty = false;
+    known.clear();
+    inFlight.clear();
+    knownDm = null;
+    dmInFlight = null;
     ownEcho.clear();
     ownDeleteEcho.clear();
     updateAuthUI();
@@ -383,6 +439,7 @@
     onLocalDelete(id) {
       if (!user || !isValidSlotId(id)) return;
       dirty.delete(id);
+      known.delete(id);
       ownEcho.delete(id);
       ownDeleteEcho.set(id, Date.now());
       const m = readMeta();
