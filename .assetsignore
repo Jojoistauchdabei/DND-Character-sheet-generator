@@ -1,0 +1,14 @@
+# Only the files listed here are published by the Cloudflare Worker.
+# Adding a new top-level file or folder to the app? Add a "!/name" line for it,
+# otherwise it returns 404 (and a missing sw.js ASSETS entry breaks offline install).
+/*
+!/index.html
+!/wiki.html
+!/manifest.webmanifest
+!/sw.js
+!/altes_Papier.png
+!/papier.webp
+!/css
+!/js
+!/icons
+!/fonts
