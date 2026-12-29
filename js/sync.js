@@ -64,6 +64,40 @@
       return isDataObject(data) ? contentKey(slotNameOf(raw).slice(0, 120), data) : null;
     } catch (e) { return null; }
   }
+  /* Fingerabdruck je Slot in dndCloudMeta: Konto + updated_at + SHA-256 des Inhalts, den genau
+   * diese Zeilenversion in der Cloud hat. Veraltet nie falsch: passt etwas nicht, wird geladen. */
+  async function sha(key) {
+    try {
+      const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+      return [...new Uint8Array(sum)].map(b => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { return ''; }
+  }
+  async function rememberSum(id, uid, iso, key) {
+    const old = (readMeta().sums || {})[id];
+    if (!iso || (old && old.uid === uid && old.iso === iso)) return;
+    const sum = await sha(key);
+    const m = readMeta();
+    if (!sum || +new Date((m.slots || {})[id]) !== +new Date(iso)) return; // inzwischen ueberholt
+    if (!isDataObject(m.sums)) m.sums = {};
+    m.sums[id] = { uid, iso, sum };
+    writeMeta(m);
+  }
+  /* Zeile ohne data mit dem lokalen Stand vergleichen: 'same' (data wird aus dem gleichen lokalen
+   * Inhalt ergaenzt), 'edited' (nur lokal geaendert) oder 'load' (Inhalt muss geladen werden). */
+  async function compareRow(row) {
+    const id = row.slot_id;
+    const m = readMeta();
+    const mark = (m.sums || {})[id];
+    const key = localKey(id);
+    if (!key || !mark || mark.uid !== user.id || !mark.iso || mark.iso !== row.updated_at
+      || +new Date((m.slots || {})[id]) !== +new Date(row.updated_at)
+      || !L.getSlotIndex().some(s => s.id === id)) return 'load';
+    const sum = await sha(key);
+    if (!sum) return 'load';
+    if (sum !== mark.sum) return 'edited';
+    row.data = JSON.parse(key)[1];
+    return 'same';
+  }
   function cloud(id) {
     if (!cloudState.has(id)) cloudState.set(id, { known: null, rev: 0, open: 0, key: null });
     return cloudState.get(id);
@@ -245,6 +279,7 @@
         ? String(pushedRows[0].updated_at)
         : new Date().toISOString();
       markSlotUpdated(id, pushedIso);
+      if (Array.isArray(pushedRows) && pushedRows[0]) rememberSum(id, uid, pushedRows[0].updated_at, key);
       ownEcho.set(id, pushedIso);
       pruneEchoes();
     };
@@ -260,8 +295,9 @@
   }
 
   /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live).
-   * sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand. */
-  function adoptRemoteRow(row, sure) {
+   * sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand.
+   * restore: fehlenden oder unlesbaren lokalen Slot auch ohne neueren Zeitstempel ersetzen. */
+  function adoptRemoteRow(row, sure, restore) {
     if (!row || !isValidSlotId(row.slot_id)) return { touched: false, indexChanged: false };
     // Realtime laesst bei Aenderungen ueber 1 MB grosse Felder weg: solche Zeilen nie uebernehmen.
     if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
@@ -281,7 +317,7 @@
       indexChanged = true;
     }
     const metaIso = (readMeta().slots || {})[slotId] || '';
-    if (!iso || new Date(iso) > new Date(metaIso || 0)) {
+    if (!iso || new Date(iso) > new Date(metaIso || 0) || (restore && localKey(slotId) === null)) {
       L.writeSlot(slotId, row.data);
       markSlotUpdated(slotId, iso);
       if (sure) cloud(slotId).known = key; else dirty.add(slotId);
@@ -290,6 +326,7 @@
       if (sure && +new Date(iso) === +new Date(metaIso)) cloud(slotId).known = key;
       if (cloud(slotId).known !== localKey(slotId)) dirty.add(slotId);
     }
+    if (user) rememberSum(slotId, user.id, iso, key);
     if (indexChanged) {
       L.setSlotIndex(idx);
       L.renderSlotOptions();
@@ -307,6 +344,7 @@
     if (rest.length === idx.length) return;
     try { localStorage.removeItem(L.slotKeyOf ? L.slotKeyOf(slotId) : 'dndChar_' + slotId); } catch (e) {}
     const m = readMeta();
+    if (m.sums) delete m.sums[slotId];
     if (m.slots) { delete m.slots[slotId]; writeMeta(m); }
     const wasActive = L.getActiveSlotId() === slotId;
     if (rest.length === 0) {
@@ -413,26 +451,49 @@
   async function pullMerge() {
     pruneEchoes();
     const startUser = user;
+    const startedAt = Date.now();
     // Stand beim Absenden merken: Pull-Inhalt gilt nur, wenn sich seitdem nichts getan hat.
     const snapshot = () => new Map([...cloudState].map(([id, c]) => [id, c.rev]));
     const unchanged = (before, id) => !cloud(id).open && cloud(id).rev === (before.get(id) || 0);
     let before = snapshot();
-    let rows = null, pullErr = null;
-    try {
-      const res = await client.from('sheets').select('slot_id,name,data,updated_at');
-      rows = res.data; pullErr = res.error;
-    } catch (e) { pullErr = e; }
+    const fetchRows = async (cols, ids) => {
+      let rows = null, pullErr = null;
+      try {
+        const query = client.from('sheets').select(cols);
+        const res = await (ids ? query.in('slot_id', ids) : query);
+        rows = res.data; pullErr = res.error;
+      } catch (e) { pullErr = e; }
+      if (user === startUser && pullErr) throw pullErr;
+      return rows || [];
+    };
+    // Erst nur Zeitstempel, dann den Inhalt der Slots, deren Cloud-Stand hier nicht bekannt ist.
+    const full = 'slot_id,name,data,updated_at';
+    const firstLogin = !Object.keys(readMeta().slots || {}).length;
+    let rows = await fetchRows(firstLogin ? full : 'slot_id,name,updated_at');
     if (user !== startUser) return; // inzwischen abgemeldet oder anderes Konto
-    if (pullErr) throw pullErr;
+    const edited = new Set();
+    if (!firstLogin) {
+      rows = rows.filter(row => isValidSlotId(row && row.slot_id));
+      const states = await Promise.all(rows.map(compareRow));
+      if (user !== startUser) return;
+      rows.forEach((row, i) => { if (states[i] === 'edited') edited.add(row.slot_id); });
+      const ids = rows.filter((row, i) => states[i] === 'load').map(row => row.slot_id);
+      rows = rows.filter((row, i) => states[i] !== 'load');
+      if (ids.length) rows = rows.concat(await fetchRows(full, ids));
+      if (user !== startUser) return;
+    }
 
     const m = readMeta();
     const remoteIds = new Set();
     let activeTouched = false;
 
-    (rows || []).forEach(row => {
+    rows.forEach(row => {
       if (!isValidSlotId(row && row.slot_id)) return;
       remoteIds.add(row.slot_id);
-      const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
+      if (ownDeleteEcho.get(row.slot_id) >= startedAt) return; // hier waehrend des Pulls geloescht
+      if (edited.has(row.slot_id)) { forget(row.slot_id); dirty.add(row.slot_id); return; }
+      const sure = unchanged(before, row.slot_id);
+      const r = adoptRemoteRow(row, sure, sure);
       if (r.touched) activeTouched = true;
     });
 
@@ -512,6 +573,7 @@
       ownEcho.delete(id);
       ownDeleteEcho.set(id, Date.now());
       const m = readMeta();
+      if (m.sums) delete m.sums[id];
       if (m.slots) { delete m.slots[id]; writeMeta(m); }
       client.from('sheets')
         .delete()
