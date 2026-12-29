@@ -173,6 +173,7 @@
         }
       });
 
+      setDamagedAside();
       migrateStorage();
       renderSlotOptions();
 
@@ -280,6 +281,40 @@
     function newSlotId() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
     function writeSlot(id, data) { localStorage.setItem(slotKeyOf(id), JSON.stringify(data)); }
 
+    /* Unlesbare Charaktere sichern (dndBad_<id>) und aus Liste und Sync-Metadaten nehmen.
+     * Leeres wird so nie unter ihrer ID hochgeladen, und der nächste Pull holt sie wie
+     * einen neuen Charakter aus der Cloud. Einträge ohne Daten gehen denselben Weg. */
+    function setDamagedAside() {
+      const names = [];
+      new Set([getActiveSlotId(), ...getSlotIndex().map(s => s.id)]).forEach(id => {
+        const raw = readSlotRaw(id);
+        if (raw === null) return;
+        try {
+          const d = JSON.parse(raw);
+          if (d && typeof d === 'object' && !Array.isArray(d)) return;
+        } catch (e) {}
+        const idx = getSlotIndex();
+        try {
+          localStorage.setItem(slotKeyOf(id), ''); // schafft Platz; wirft bei gesperrtem Speicher, bevor etwas fehlt
+          localStorage.removeItem(slotKeyOf(id));
+          localStorage.setItem('dndBad_' + id, raw); // kürzerer Schlüssel, passt also immer
+          let meta = null;
+          try { meta = JSON.parse(localStorage.getItem('dndCloudMeta')); } catch (e) {}
+          if (meta && meta.slots) {
+            Object.keys(meta.slots).forEach(k => { if (readSlotRaw(k) === null) delete meta.slots[k]; });
+            localStorage.setItem('dndCloudMeta', JSON.stringify(meta));
+          }
+          setSlotIndex(idx.filter(s => readSlotRaw(s.id) !== null));
+          names.push((idx.find(s => s.id === id) || {}).name || '(unbenannt)');
+        } catch (e) {
+          try { localStorage.setItem(slotKeyOf(id), raw); } catch (e2) {}
+        }
+      });
+      if (names.length) setTimeout(() => alert('Diese Charaktere sind beschädigt und nicht mehr lesbar: ' + names.join(', ')
+        + '. Sie stehen nicht mehr in der Liste, der beschädigte Text bleibt aber in diesem Browser gespeichert. '
+        + 'Falls sie in der Cloud liegen, erscheinen sie nach dem Anmelden oder Neuladen der Seite wieder in der Liste.'), 0);
+    }
+
      function hasActiveCharacter() {
        const raw = readSlotRaw(getActiveSlotId());
        if (!raw) return false;
@@ -314,10 +349,10 @@
       // den ersten Eintrag wiederverwenden statt jedes Mal einen leeren Slot anzulegen.
       const prevIdx = getSlotIndex();
       const id = prevIdx.length > 0 ? prevIdx[0].id : newSlotId();
-      writeSlot(id, legacy && typeof legacy === 'object' ? legacy : {});
       if (!prevIdx.some(s => s.id === id)) prevIdx.push({ id: id, name: String((legacy && legacy.charaktername) || '') });
       setSlotIndex(prevIdx);
       setActiveSlotId(id);
+      try { writeSlot(id, legacy && typeof legacy === 'object' ? legacy : {}); } catch (e) { if (legacy) throw e; }
       localStorage.removeItem('dndChar');
     }
 
@@ -350,6 +385,7 @@
     function switchSlot(id) {
       if (!id || id === getActiveSlotId()) return;
       save();
+      if (readSlotRaw(id) === null) { renderSlotOptions(); return; }
       setActiveSlotId(id);
       resetForm();
       load();
@@ -384,6 +420,7 @@
       if (!window.confirm('Diesen Charakter wirklich löschen?')) return;
       const id = getActiveSlotId();
       localStorage.removeItem(slotKeyOf(id));
+      localStorage.removeItem('dndBad_' + id);
       if (window.__cloudSync) window.__cloudSync.onLocalDelete(id);
       const rest = idx.filter(s => s.id !== id);
       setSlotIndex(rest);
@@ -495,6 +532,7 @@
 
     function save() {
       const id = ensureActiveSlot();
+      if (id && id === blockedSlot) return finalSaveFailureAlert(new DOMException('', 'QuotaExceededError'));
       const data = collectData();
       try {
         if (id) writeSlot(id, data);
@@ -506,16 +544,23 @@
       notifySyncChange(id);
     }
 
+    let blockedSlot = null;
+
     function load() {
       const id = getActiveSlotId();
+      blockedSlot = null;
       let data;
       try {
         const saved = readSlotRaw(id);
-        if (!saved) return;
+        if (saved === null) return;
         data = JSON.parse(saved);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('kein Objekt');
       } catch (err) {
-        console.warn('Gespeicherte Charakterdaten sind beschädigt und werden ignoriert:', err);
-        return;
+        setDamagedAside();
+        if (readSlotRaw(id) !== null) { blockedSlot = id; return; } // nicht sicherbar: nie überschreiben
+        migrateStorage();
+        renderSlotOptions();
+        return load();
       }
       applyData(data);
       shrinkLargeImagesAsync(id);

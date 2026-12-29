@@ -225,7 +225,7 @@
       if (raw === null || raw === undefined) return;
       let payload;
       try { payload = JSON.parse(raw); } catch (e) { return; }
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
+      if (!isDataObject(payload)) return; // beschädigt: nie als leeren Bogen hochladen
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
       const key = contentKey(safeName, payload);
       if (cloud(id).known === key) return;
@@ -282,7 +282,14 @@
     }
     const metaIso = (readMeta().slots || {})[slotId] || '';
     if (!iso || new Date(iso) > new Date(metaIso || 0)) {
-      L.writeSlot(slotId, row.data);
+      try { L.writeSlot(slotId, row.data); } catch (e) {
+        const bad = localStorage.getItem('dndBad_' + slotId);
+        localStorage.removeItem('dndBad_' + slotId); // Speicher voll: lesbare Version geht vor
+        try { L.writeSlot(slotId, row.data); } catch (e2) {
+          if (bad !== null) localStorage.setItem('dndBad_' + slotId, bad);
+          throw e2;
+        }
+      }
       markSlotUpdated(slotId, iso);
       if (sure) cloud(slotId).known = key; else dirty.add(slotId);
       if (slotId === L.getActiveSlotId()) touched = true;
