@@ -142,6 +142,8 @@
       'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
       'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'
     ];
+    /* Alle drei CDNs liefern dieselbe Datei – ein Hash genügt. */
+    const pdfLibIntegrity = 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI';
     let pdfLibPromise = null;
 
     function loadPdfLibFrom(src) {
@@ -157,11 +159,16 @@
           return;
         }
         const script = document.createElement('script');
+        script.integrity = pdfLibIntegrity;
+        script.crossOrigin = 'anonymous';
         script.src = src;
         script.async = true;
         script.dataset.pdfLib = src;
         script.onload = () => resolve();
-        script.onerror = () => reject(new Error('PDF-Lib konnte nicht geladen werden.'));
+        script.onerror = () => {
+          script.remove(); // sonst wartet der nächste Versuch ewig auf dieses tote Tag
+          reject(new Error('PDF-Lib konnte nicht geladen werden.'));
+        };
         document.head.appendChild(script);
       });
     }
