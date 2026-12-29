@@ -1,54 +1,62 @@
-/* editor – aus index.html ausgelagert, Verhalten unveraendert. */
-    let currentEditorTargetId = null;
+/* Texteditor für die formatierbaren Felder (.rich-field). */
+    let editorTarget = null; // { slot, field, original }
+
+    const editorOverlay = () => document.getElementById('editorOverlay');
+    const editorContent = () => document.getElementById('editorContent');
 
     function openTextEditor(targetId, title) {
-      currentEditorTargetId = targetId;
-      const targetEl = document.getElementById(targetId);
-      if (!targetEl) return;
-      const overlay = document.getElementById('editorOverlay');
-      const titleSpan = document.getElementById('editorTargetTitle');
-      const editorContent = document.getElementById('editorContent');
-      if (titleSpan) titleSpan.textContent = title || targetId;
-      if (editorContent) {
-        editorContent.innerHTML = typeof sanitizeRichHtml === 'function' ? sanitizeRichHtml(targetEl.innerHTML) : targetEl.innerHTML;
-      }
-      if (overlay) {
-        overlay.classList.add('active');
-        setTimeout(() => { if (editorContent) editorContent.focus(); }, 50);
-      }
+      const field = document.getElementById(targetId);
+      document.getElementById('editorTargetTitle').textContent = title;
+      editorContent().innerHTML = sanitizeRichHtml(field.innerHTML);
+      editorTarget = { slot: getActiveSlotId(), field, original: editorContent().innerHTML };
+      editorOverlay().classList.add('active');
     }
 
-    function closeTextEditor() {
-      const overlay = document.getElementById('editorOverlay');
-      if (overlay) overlay.classList.remove('active');
-      currentEditorTargetId = null;
+    /* Schließen ohne Übernehmen: bei Änderungen erst nachfragen. */
+    async function closeTextEditor() {
+      if (editorContent().innerHTML !== editorTarget.original && !await uiDialog({
+        title: 'Änderungen verwerfen?',
+        text: 'Du hast den Text geändert, aber noch nicht übernommen.',
+        actions: [
+          { label: 'Weiter bearbeiten', value: false, kind: 'inactive', focus: true },
+          { label: 'Verwerfen', value: true },
+        ],
+      })) return;
+      editorOverlay().classList.remove('active');
     }
 
     function saveTextEditor() {
-      if (!currentEditorTargetId) return;
-      const targetEl = document.getElementById(currentEditorTargetId);
-      const editorContent = document.getElementById('editorContent');
-      if (targetEl && editorContent) {
-        targetEl.innerHTML = typeof sanitizeRichHtml === 'function' ? sanitizeRichHtml(editorContent.innerHTML) : editorContent.innerHTML;
-        save();
+      if (editorTarget.slot !== getActiveSlotId()) {
+        uiAlert('Anderer Charakter geöffnet', 'Der Charakter wurde inzwischen gewechselt. Kopiere deinen Text und wechsle zurück, damit er nicht beim falschen Charakter landet.');
+        return;
       }
-      closeTextEditor();
+      editorTarget.field.innerHTML = sanitizeRichHtml(editorContent().innerHTML);
+      save();
+      editorOverlay().classList.remove('active');
     }
 
     function applyEditorFormat(val) {
-      if (!val) return;
-      if (val === 'p' || val === 'h1' || val === 'h2' || val === 'h3') {
-        document.execCommand('formatBlock', false, '<' + val + '>');
-      } else if (val.startsWith('font-')) {
-        document.execCommand('fontSize', false, val.replace('font-', ''));
-      }
+      if (val.startsWith('font-')) document.execCommand('fontSize', false, val.replace('font-', ''));
+      else document.execCommand('formatBlock', false, '<' + val + '>');
     }
 
     document.addEventListener('keydown', (e) => {
-      const overlay = document.getElementById('editorOverlay');
-      if (!overlay || !overlay.classList.contains('active')) return;
+      if (!editorOverlay().classList.contains('active')) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         saveTextEditor();
       }
+    });
+
+    /* Eingefügtes sofort bereinigen, damit nichts erscheint, das beim Speichern wieder verschwindet. */
+    document.addEventListener('paste', (e) => {
+      if (!e.target.closest('.rich-field, #editorContent')) return;
+      const html = e.clipboardData.getData('text/html');
+      if (!html && e.clipboardData.files.length) {
+        e.preventDefault();
+        uiToast('Bilder kannst du auf der Seite „Herkunft“ hinzufügen.', 'info');
+      }
+      if (!html) return;
+      e.preventDefault();
+      document.execCommand('insertHTML', false, sanitizeRichHtml(html));
     });

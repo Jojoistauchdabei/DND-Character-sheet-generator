@@ -1,4 +1,4 @@
-/* sheet – aus index.html ausgelagert, Verhalten unveraendert. */
+/* Charakterbogen: Aufbau, Speichern in Slots, Berechnungen und Proben. */
 
     /* Inventar-Zeilen wachsen mit: sobald eine Zeile belegt ist, hängt unten
        automatisch eine neue leere Zeile an (bis maximal INV_MAX_ROWS). */
@@ -6,26 +6,14 @@
     const INV_MAX_ROWS = 60;
     let invRowCount = 0;
 
-    function invFieldFilled(el) {
-      return !!el && String(el.value).trim() !== '';
-    }
-
-    function invRowFilled(i) {
-      return invFieldFilled(document.getElementById('inv-name-' + i))
-        || invFieldFilled(document.getElementById('inv-anz-' + i))
-        || invFieldFilled(document.getElementById('inv-gew-' + i));
-    }
-
     function appendInvRow(i) {
-      const invList = document.getElementById('inventar-list');
-      if (!invList) return;
       const tr = document.createElement('tr');
       tr.innerHTML = `
-          <td><input type="text" id="inv-name-${i}" aria-label="Gegenstand ${i + 1}" onchange="save()"></td>
-          <td class="inv-num"><input type="number" id="inv-anz-${i}" aria-label="Anzahl ${i + 1}" min="0" inputmode="numeric" onchange="save()"></td>
-          <td class="inv-num"><input type="number" id="inv-gew-${i}" aria-label="Gewicht ${i + 1} in kg" step="0.1" min="0" inputmode="decimal" onchange="save()"></td>
+          <td><input type="text" id="inv-name-${i}" aria-label="Gegenstand ${i + 1}"></td>
+          <td class="inv-num"><input type="number" id="inv-anz-${i}" aria-label="Anzahl ${i + 1}" min="0" inputmode="numeric"></td>
+          <td class="inv-num"><input type="number" id="inv-gew-${i}" aria-label="Gewicht ${i + 1} in kg" step="0.1" min="0" inputmode="decimal"></td>
         `;
-      invList.appendChild(tr);
+      document.getElementById('inventar-list').appendChild(tr);
       invRowCount++;
     }
 
@@ -34,41 +22,49 @@
       while (invRowCount < target) appendInvRow(invRowCount);
     }
 
-    function setInvRowCount(count) {
-      const invList = document.getElementById('inventar-list');
-      if (!invList) return;
-      const target = Math.max(INV_MIN_ROWS, Math.min(INV_MAX_ROWS, count));
-      while (invRowCount > target && invList.lastElementChild) {
-        invList.removeChild(invList.lastElementChild);
-        invRowCount--;
-      }
-      while (invRowCount < target) appendInvRow(invRowCount);
+    function resetInvRows() {
+      document.getElementById('inventar-list').replaceChildren();
+      invRowCount = 0;
+      ensureInvRows(INV_MIN_ROWS);
+    }
+
+    /* Bis zur letzten belegten Zeile auffüllen, plus eine leere. */
+    function ensureInvRowsFor(valueOf) {
+      let last = INV_MAX_ROWS - 1;
+      while (last >= 0 && !['name', 'anz', 'gew'].some(k => String(valueOf(`inv-${k}-${last}`) ?? '').trim())) last--;
+      ensureInvRows(last + 2);
     }
 
     function syncInvRows() {
-      for (let i = invRowCount - 1; i >= 0; i--) {
-        if (invRowFilled(i)) { ensureInvRows(i + 2); return; }
-      }
-      ensureInvRows(INV_MIN_ROWS);
-    }
-
-    function ensureInvRowsForData(data) {
-      for (let i = INV_MAX_ROWS - 1; i >= 0; i--) {
-        const belegt = ['inv-name-' + i, 'inv-anz-' + i, 'inv-gew-' + i].some(k => {
-          const v = data[k];
-          return v !== undefined && v !== null && String(v).trim() !== '';
-        });
-        if (belegt) { ensureInvRows(i + 2); return; }
-      }
-      ensureInvRows(INV_MIN_ROWS);
+      ensureInvRowsFor(id => document.getElementById(id)?.value);
     }
 
     function firstFreeInvRow() {
       for (let i = 0; i < invRowCount; i++) {
-        const el = document.getElementById('inv-name-' + i);
-        if (el && !invFieldFilled(el)) return i;
+        if (!document.getElementById('inv-name-' + i).value.trim()) return i;
       }
       return -1;
+    }
+
+    const SPELL_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+    function buildSpellBox(title, count, idPrefix, label) {
+      const box = document.createElement('div');
+      box.className = 'box';
+      box.innerHTML = `<h2 class="spell-title">${title} <span class="spell-count"></span></h2>`
+        + Array.from({ length: count }, (_, i) => `<div class="spell-row"><input type="text" id="${idPrefix}${i}" aria-label="${label} ${i + 1}"></div>`).join('');
+      document.querySelector('.spell-grid').appendChild(box);
+    }
+
+    /* Rüstungsauswahl aus armorData, gruppiert nach der erlaubten GES-Obergrenze. */
+    function buildArmorOptions() {
+      const options = cap => Object.keys(armorData)
+        .filter(name => name !== 'Keine' && armorData[name].dexCap === cap)
+        .map(name => `<option>${name}</option>`).join('');
+      document.getElementById('rüstungstyp').innerHTML = '<option>Keine</option>'
+        + `<optgroup label="Leichte Rüstung">${options(null)}</optgroup>`
+        + `<optgroup label="Mittlere Rüstung">${options(2)}</optgroup>`
+        + `<optgroup label="Schwere Rüstung">${options(0)}</optgroup>`;
     }
 
     function init() {
@@ -89,6 +85,7 @@
       pages.forEach(p => {
         const btn = document.createElement('button');
         btn.type = 'button';
+        btn.dataset.nav = p.n;
         btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24">${navIcons[p.n]}</svg><span class="nav-long">${p.t}</span><span class="nav-short" aria-hidden="true">${p.short || p.t}</span>`;
         btn.onclick = () => showPage(p.n);
         if (p.dm) btn.classList.add('dm-btn');
@@ -108,47 +105,21 @@
       });
 
       const rwList = document.getElementById('rettungswuerfe-list');
-      if (rwList) {
-        savingThrows.forEach(s => {
-          const div = document.createElement('div');
-          div.className = 'skill-item';
-          div.id = `savingthrow-${s.attr}`;
-          div.onclick = () => toggleSavingThrow(s.attr);
-          buildCheckRow(div, s.name, s.attr, () => rollSavingThrow(s.attr));
-          rwList.appendChild(div);
-        });
-      }
-      for (let i = 0; i < 10; i++) {
+      savingThrows.forEach(s => {
         const div = document.createElement('div');
-        div.className = 'spell-row';
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.id = `zauber-trick-${i}`;
-        input.setAttribute('aria-label', `Zaubertrick ${i + 1}`);
-        input.onchange = () => save();
-        div.appendChild(input);
-        document.getElementById('zaubertricks-list').appendChild(div);
-      }
-
-      [1, 2, 3, 4, 5, 6].forEach(lvl => {
-        const list = document.getElementById(`zauber${lvl}-list`);
-        const count = lvl === 1 || lvl === 2 || lvl === 3 || lvl === 4 || lvl === 5 ? 12 : 12;
-        for (let i = 0; i < count; i++) {
-          const div = document.createElement('div');
-          div.className = 'spell-row';
-          const input = document.createElement('input');
-          input.type = 'text';
-          input.id = `zauber-${lvl}-${i}`;
-          input.setAttribute('aria-label', `Zauber Stufe ${lvl}, Platz ${i + 1}`);
-          input.onchange = () => save();
-          div.appendChild(input);
-          list.appendChild(div);
-        }
+        div.className = 'skill-item';
+        div.id = `savingthrow-${s.attr}`;
+        div.onclick = () => toggleSavingThrow(s.attr);
+        buildCheckRow(div, s.name, s.attr, () => rollSavingThrow(s.attr));
+        rwList.appendChild(div);
       });
 
-      const invList = document.getElementById('inventar-list');
-      setInvRowCount(INV_MIN_ROWS);
-      if (invList) invList.addEventListener('input', syncInvRows);
+      buildSpellBox('Zaubertricks', 10, 'zauber-trick-', 'Zaubertrick');
+      SPELL_LEVELS.forEach(lvl => buildSpellBox(`Stufe ${lvl}`, 12, `zauber-${lvl}-`, `Zauber Stufe ${lvl}, Platz`));
+      buildArmorOptions();
+
+      resetInvRows();
+      document.getElementById('inventar-list').addEventListener('input', syncInvRows);
 
       attachDatalist('klasse', klassen);
       attachDatalist('volk', völker);
@@ -157,32 +128,21 @@
 
       document.addEventListener('input', (e) => {
         const el = e.target;
-        if (!el || !el.id || el.id === 'importFile' || el.id === 'importPdfFile') return;
-        if (el.closest && el.closest('#pageDM')) return;
-        if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && (el.type === 'text' || el.type === 'number'))) {
-          save();
-        }
+        if (el.isContentEditable && el.innerHTML === '<br>') el.innerHTML = ''; // sonst fehlt der Platzhalter
+        if (el.matches(SHEET_FIELDS) && (el.isContentEditable || el.type === 'text' || el.type === 'number')) save();
       });
 
       window.addEventListener('storage', (e) => {
         if (e.key === SLOT_ACTIVE_KEY || e.key === null) {
-          resetForm();
-          load();
-          updateCalcs();
-          renderSlotOptions();
+          showActiveSlot();
         }
       });
 
       migrateStorage();
-      renderSlotOptions();
-
-      load();
-      updateCalcs();
+      showActiveSlot();
     }
 
     function attachDatalist(inputId, values) {
-      const input = document.getElementById(inputId);
-      if (!input) return;
       const dl = document.createElement('datalist');
       dl.id = inputId + '-optionen';
       values.forEach(v => {
@@ -191,34 +151,30 @@
         dl.appendChild(opt);
       });
       document.body.appendChild(dl);
-      input.setAttribute('list', dl.id);
+      document.getElementById(inputId).setAttribute('list', dl.id);
     }
 
     function showPage(n) {
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-      const target = document.getElementById(n === 'ADMIN' ? 'pageAdmin' : 'page' + n);
-      if (target) target.classList.add('active');
-      const pageBtns = [...document.querySelectorAll('#nav > button')];
-      pageBtns.forEach(b => b.classList.remove('active'));
-      const order = [1,2,3,4,'DM','ADMIN'];
-      const idx = order.indexOf(n);
-      if (pageBtns[idx]) pageBtns[idx].classList.add('active');
+      document.getElementById(n === 'ADMIN' ? 'pageAdmin' : 'page' + n).classList.add('active');
+      document.querySelectorAll('#nav > button').forEach(b => b.classList.toggle('active', b.dataset.nav === String(n)));
       if (n === 'DM') initDM();
       if (n === 'ADMIN') loadAdminStats();
     }
 
+    /* Alle Felder, die zum Charakter gehören. Dateiauswahl und berechnete Felder nicht. */
+    const SHEET_FIELDS = ':is(#page1, #page2, #page3, #page4) :is(input:not([type=file], :disabled), select, .rich-field)';
+    const IMAGE_FIELDS = {
+      aussehenBild: { alt: 'Aussehen', empty: 'Kein Bild' },
+      karteBild: { alt: 'Karte', empty: 'Keine Karte' },
+    };
+
     function collectData() {
       const data = {};
-      document.querySelectorAll('#page1 input, #page1 textarea, #page1 select, #page1 .rich-field, #page2 input, #page2 textarea, #page2 select, #page2 .rich-field, #page3 input, #page3 textarea, #page3 select, #page4 input, #page4 textarea, #page4 select').forEach(el => {
-        if (el.id && el.id !== 'importFile' && el.id !== 'importPdfFile' && el.id !== 'charSlots' && el.id !== 'initiative-display' && el.id !== 'auto-zaubsg' && el.id !== 'passive-perc' && el.id !== 'ac-auto') {
-          if (el.type === 'checkbox') {
-            data[el.id] = el.checked;
-          } else if (el.isContentEditable) {
-            data[el.id] = typeof sanitizeRichHtml === 'function' ? sanitizeRichHtml(el.innerHTML) : el.innerHTML;
-          } else {
-            data[el.id] = el.value;
-          }
-        }
+      document.querySelectorAll(SHEET_FIELDS).forEach(el => {
+        if (el.type === 'checkbox') data[el.id] = el.checked;
+        else if (el.isContentEditable) data[el.id] = sanitizeRichHtml(el.innerHTML);
+        else data[el.id] = el.value;
       });
       data.skillProfs = skillProfs;
       data.savingThrowProfs = savingThrowProfs;
@@ -226,43 +182,21 @@
       return data;
     }
 
-     function applyData(data) {
-       if (!data || typeof data !== 'object') return;
-       if (data.skillProfs) {
-        skillProfs = normalizeSkillProfs(data.skillProfs);
-      }
-      if (data.savingThrowProfs) {
-        savingThrowProfs = normalizeSavingThrowProfs(data.savingThrowProfs);
-      }
-      setAussehenBild('');
-      setKarteBild('');
-      ensureInvRowsForData(data);
+    function applyData(data) {
+      if (!data || typeof data !== 'object') return;
+      if (data.skillProfs) skillProfs = normalizeSkillProfs(data.skillProfs);
+      if (data.savingThrowProfs) savingThrowProfs = normalizeSavingThrowProfs(data.savingThrowProfs);
+      Object.keys(IMAGE_FIELDS).forEach(key => setImage(key, data[key]));
+      ensureInvRowsFor(id => data[id]);
       Object.keys(data).forEach(key => {
-        if (key === 'skillProfs' || key === 'charSlots') return;
-        if (key === 'aussehenBild') {
-          setAussehenBild(data[key]);
-          return;
-        }
-        if (key === 'karteBild') {
-          setKarteBild(data[key]);
-          return;
-        }
         const el = document.getElementById(key);
-        if (el) {
-          if (el.type === 'checkbox') {
-            const v = data[key];
-            el.checked = (v === true || v === 'true' || v === 1 || v === '1');
-          } else if (el.isContentEditable) {
-            el.innerHTML = typeof sanitizeRichHtml === 'function' ? sanitizeRichHtml(data[key]) : (data[key] || '');
-          } else {
-            el.value = data[key];
-          }
-        }
+        // Ältere Speicherstände enthalten auch Schlüssel ohne beschreibbares Feld.
+        if (!el || key in IMAGE_FIELDS || !el.matches(SHEET_FIELDS)) return;
+        if (el.type === 'checkbox') el.checked = data[key] === true;
+        else if (el.isContentEditable) el.innerHTML = sanitizeRichHtml(data[key]);
+        else el.value = data[key];
       });
-      if (data.inspiration !== undefined && data.inspiration !== null) {
-        const v = data.inspiration;
-        document.getElementById('inspiration-box').classList.toggle('active', v === true || v === 'true' || v === 1 || v === '1');
-      }
+      document.getElementById('inspiration-box').classList.toggle('active', data.inspiration === true);
     }
 
     let saveWarned = false;
@@ -279,16 +213,6 @@
     function setActiveSlotId(id) { localStorage.setItem(SLOT_ACTIVE_KEY, id); }
     function newSlotId() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
     function writeSlot(id, data) { localStorage.setItem(slotKeyOf(id), JSON.stringify(data)); }
-
-     function hasActiveCharacter() {
-       const raw = readSlotRaw(getActiveSlotId());
-       if (!raw) return false;
-       try {
-         const parsed = JSON.parse(raw);
-         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-         return Object.keys(parsed).length > 0;
-       } catch (e) { return true; }
-     }
 
     function migrateStorage() {
       const active = getActiveSlotId();
@@ -312,11 +236,10 @@
       try { legacy = JSON.parse(localStorage.getItem('dndChar') || 'null'); } catch (e) { legacy = null; }
       // Keine neuen IDs stapeln: Falls Kartei-Einträge existieren (Speicher geleert),
       // den ersten Eintrag wiederverwenden statt jedes Mal einen leeren Slot anzulegen.
-      const prevIdx = getSlotIndex();
-      const id = prevIdx.length > 0 ? prevIdx[0].id : newSlotId();
+      const id = idx.length > 0 ? idx[0].id : newSlotId();
       writeSlot(id, legacy && typeof legacy === 'object' ? legacy : {});
-      if (!prevIdx.some(s => s.id === id)) prevIdx.push({ id: id, name: String((legacy && legacy.charaktername) || '') });
-      setSlotIndex(prevIdx);
+      if (!idx.length) idx.push({ id: id, name: String((legacy && legacy.charaktername) || '') });
+      setSlotIndex(idx);
       setActiveSlotId(id);
       localStorage.removeItem('dndChar');
     }
@@ -335,7 +258,6 @@
 
     function renderSlotOptions() {
       const sel = document.getElementById('charSlots');
-      if (!sel) return;
       const active = getActiveSlotId();
       sel.innerHTML = '';
       getSlotIndex().forEach(s => {
@@ -347,18 +269,37 @@
       });
     }
 
-    function switchSlot(id) {
-      if (!id || id === getActiveSlotId()) return;
-      save();
-      setActiveSlotId(id);
-      resetForm();
-      load();
-      updateCalcs();
+    /* Aktiven Slot ins Formular laden. Das Speichern dabei gleicht nur das Format an
+     * und zählt nicht als Änderung, sonst würde jedes Öffnen in die Cloud schreiben. */
+    let loadingSlot = false;
+    function showActiveSlot() {
+      loadingSlot = true;
+      try {
+        resetForm();
+        load();
+        updateCalcs();
+        renderSlotOptions();
+      } finally {
+        loadingSlot = false;
+      }
+    }
+
+    /* Vor einem Wechsel muss der aktuelle Stand sicher gespeichert sein. */
+    function saveBeforeSwitch() {
+      if (save()) return true;
       renderSlotOptions();
+      uiToast('Der aktuelle Charakter ist noch nicht gespeichert. Bitte versuche es gleich noch einmal.', 'error');
+      return false;
+    }
+
+    function switchSlot(id) {
+      if (!id || id === getActiveSlotId() || !saveBeforeSwitch()) return;
+      setActiveSlotId(id);
+      showActiveSlot();
     }
 
     function newSlot() {
-      save();
+      if (!saveBeforeSwitch()) return false;
       const id = newSlotId();
       try {
         writeSlot(id, {});
@@ -371,10 +312,7 @@
       idx.push({ id: id, name: '' });
       setSlotIndex(idx);
       setActiveSlotId(id);
-      resetForm();
-      applyNewCharacterDefaults();
-      updateCalcs();
-      renderSlotOptions();
+      showActiveSlot();
       notifySyncChange(id);
       showPage(1);
       document.getElementById('charaktername').focus();
@@ -389,10 +327,9 @@
     }
 
     /* true, solange nichts Persönliches eingetragen ist (nur Vorgabewerte). */
-    function isBlankCharacter() {
+    function isBlankCharacter(data = collectData()) {
       const defaults = { stufe: '1', bewegungsrate: '9', 'rüstungstyp': 'Keine' };
       Object.values(attrMap).forEach(attrId => { defaults[attrId] = '10'; });
-      const data = collectData();
       return Object.keys(data).every(key => {
         const v = data[key];
         if (key === 'skillProfs' || key === 'savingThrowProfs') return Object.values(v).every(p => !p);
@@ -415,51 +352,55 @@
         ],
       });
       if (!ok) return;
-      const idx = getSlotIndex();
-      if (!idx.some(s => s.id === id)) return;
-      localStorage.removeItem(slotKeyOf(id));
+      if (!getSlotIndex().some(s => s.id === id)) return;
       if (window.__cloudSync) window.__cloudSync.onLocalDelete(id);
-      const rest = idx.filter(s => s.id !== id);
-      setSlotIndex(rest);
+      removeSlot(id);
+      uiToast(`„${entry.name || 'Unbenannter Held'}“ wurde gelöscht.`, 'info');
+    }
+
+    /* Slot nur auf diesem Gerät entfernen. Es bleibt immer mindestens ein Charakter übrig. */
+    function removeSlot(id) {
+      localStorage.removeItem(slotKeyOf(id));
+      const rest = getSlotIndex().filter(s => s.id !== id);
       if (rest.length === 0) {
         const nid = newSlotId();
         writeSlot(nid, {});
         rest.push({ id: nid, name: '' });
-        setSlotIndex(rest);
       }
-      setActiveSlotId(getSlotIndex()[0].id);
-      resetForm();
-      load();
-      updateCalcs();
-      renderSlotOptions();
-      uiToast(`„${entry.name || 'Unbenannter Held'}“ wurde gelöscht.`, 'info');
+      setSlotIndex(rest);
+      if (getActiveSlotId() === id) {
+        setActiveSlotId(rest[0].id);
+        showActiveSlot();
+      } else {
+        renderSlotOptions();
+      }
     }
 
     function resetForm() {
-      document.querySelectorAll('#page1 input, #page1 textarea, #page1 select, #page1 .rich-field, #page2 input, #page2 textarea, #page2 select, #page2 .rich-field, #page3 input, #page4 input').forEach(el => {
-        if (el.id === 'importFile' || el.id === 'importPdfFile' || el.id === 'charSlots') return;
+      document.querySelectorAll(SHEET_FIELDS).forEach(el => {
         if (el.type === 'checkbox') el.checked = false;
         else if (el.tagName === 'SELECT') el.selectedIndex = 0;
         else if (el.isContentEditable) el.innerHTML = '';
         else el.value = '';
       });
-      setAussehenBild('');
-      setKarteBild('');
-      setInvRowCount(INV_MIN_ROWS);
+      Object.keys(IMAGE_FIELDS).forEach(key => setImage(key, ''));
+      resetInvRows();
       skillProfs = normalizeSkillProfs();
       savingThrowProfs = normalizeSavingThrowProfs();
       document.getElementById('inspiration-box').classList.remove('active');
+      document.getElementById('rw-result').textContent = '–';
     }
 
-    function shrinkDataImages(data) {
-      return new Promise(resolve => {
-        const keys = ['aussehenBild', 'karteBild'].filter(k => typeof data[k] === 'string' && data[k].startsWith('data:image'));
-        if (!keys.length) { resolve(false); return; }
-        Promise.all(keys.map(k => compressDataUrl(data[k], 1000, 0.8).then(nd => {
-          if (nd && nd.length < data[k].length) { data[k] = nd; return true; }
-          return false;
-        }))).then(results => resolve(results.some(Boolean)));
-      });
+    /* Verkleinert die Bilder in data; true, wenn sich etwas geändert hat. Nur bei deutlichem
+     * Gewinn, sonst würde ein Bild bei jedem Laden erneut verlustbehaftet gespeichert. */
+    async function shrinkDataImages(data, maxDim, quality) {
+      let changed = false;
+      for (const key of Object.keys(IMAGE_FIELDS)) {
+        if (typeof data[key] !== 'string' || !data[key].startsWith('data:image')) continue;
+        const small = await compressDataUrl(data[key], maxDim, quality);
+        if (small && small.length < data[key].length * 0.8) { data[key] = small; changed = true; }
+      }
+      return changed;
     }
 
     async function freeSpaceFromOtherSlots(activeId) {
@@ -470,7 +411,7 @@
         if (!raw || !raw.includes('data:image')) continue;
         let d;
         try { d = JSON.parse(raw); } catch (e) { continue; }
-        await shrinkDataImages(d);
+        await shrinkDataImages(d, 1000, 0.8);
         try { writeSlot(s.id, d); } catch (e) { /* weiter mit nächstem Slot */ }
       }
     }
@@ -486,38 +427,32 @@
 
     let shrinkAlertShown = false;
 
-    function syncImageInputsFrom(data) {
-      const a = document.getElementById('aussehenBild');
-      const k = document.getElementById('karteBild');
-      if (a && typeof data.aussehenBild === 'string' && a.value !== data.aussehenBild) a.value = data.aussehenBild;
-      if (k && typeof data.karteBild === 'string' && k.value !== data.karteBild) k.value = data.karteBild;
-    }
-
-    async function recoverAndRetrySave(id, data, err) {
-      console.warn('Speichern fehlgeschlagen, Starte Rettungskaskade:', err && err.name);
-      const versucheSchreiben = () => {
+    /* Ein neuerer Speichervorgang (oder ein Slot-Wechsel, der ebenfalls speichert) macht
+     * diesen Versuch überflüssig, erkennbar an saveSeq. */
+    async function recoverAndRetrySave(id, data, seq, err) {
+      console.warn('Speichern fehlgeschlagen, starte Rettungskaskade:', err);
+      const retry = () => {
+        if (seq !== saveSeq) return true;
         try {
           writeSlot(id, data);
           syncActiveName(data.charaktername);
           saveWarned = false;
           announceSave('saved');
+          notifySyncChange(id);
           return true;
         } catch (e) { return false; }
       };
-      const verkleinert = await shrinkDataImages(data);
-      if (verkleinert && versucheSchreiben()) {
-        syncImageInputsFrom(data);
+      if (await shrinkDataImages(data, 1000, 0.8) && retry()) {
+        if (seq !== saveSeq) return;
+        Object.keys(IMAGE_FIELDS).forEach(key => setImage(key, data[key]));
         if (!shrinkAlertShown) {
           shrinkAlertShown = true;
           uiToast('Große Bilder wurden automatisch verkleinert, damit alles gespeichert werden kann.', 'info');
         }
         return;
       }
-      localStorage.removeItem('dndChar');
-      if (versucheSchreiben()) return;
       await freeSpaceFromOtherSlots(id);
-      if (versucheSchreiben()) return;
-      finalSaveFailureAlert(new DOMException('QuotaExceededError', 'QuotaExceededError'));
+      if (!retry()) finalSaveFailureAlert(err);
     }
 
     function ensureActiveSlot() {
@@ -534,18 +469,23 @@
       document.dispatchEvent(new CustomEvent('dnd-save', { detail: state }));
     }
 
+    let saveSeq = 0;
     function save() {
       const id = ensureActiveSlot();
       const data = collectData();
+      const before = readSlotRaw(id);
+      const seq = ++saveSeq;
       try {
-        if (id) writeSlot(id, data);
+        writeSlot(id, data);
         syncActiveName(data.charaktername);
-        saveWarned = false;
-        announceSave('saved');
       } catch (err) {
-        recoverAndRetrySave(id, data, err);
+        recoverAndRetrySave(id, data, seq, err);
+        return false;
       }
-      notifySyncChange(id);
+      saveWarned = false;
+      announceSave('saved');
+      if (!loadingSlot && readSlotRaw(id) !== before) notifySyncChange(id);
+      return true;
     }
 
     function load() {
@@ -564,46 +504,15 @@
       shrinkLargeImagesAsync(id);
     }
 
-    function setAussehenBild(dataUrl) {
-      const hidden = document.getElementById('aussehenBild');
-      const preview = document.getElementById('aussehenBildPreview');
-      const removeBtn = document.getElementById('aussehenBildRemove');
-      if (hidden) hidden.value = dataUrl || '';
-      if (!preview) return;
-      preview.innerHTML = '';
-      if (dataUrl) {
-        const img = document.createElement('img');
-        img.src = dataUrl;
-        img.alt = 'Aussehen Bild';
-        preview.appendChild(img);
-        if (removeBtn) removeBtn.disabled = false;
-      } else {
-        const span = document.createElement('span');
-        span.textContent = 'Kein Bild';
-        preview.appendChild(span);
-        if (removeBtn) removeBtn.disabled = true;
-      }
-    }
-
-    function setKarteBild(dataUrl) {
-      const hidden = document.getElementById('karteBild');
-      const preview = document.getElementById('karteBildPreview');
-      const removeBtn = document.getElementById('karteBildRemove');
-      if (hidden) hidden.value = dataUrl || '';
-      if (!preview) return;
-      preview.innerHTML = '';
-      if (dataUrl) {
-        const img = document.createElement('img');
-        img.src = dataUrl;
-        img.alt = 'Karte Bild';
-        preview.appendChild(img);
-        if (removeBtn) removeBtn.disabled = false;
-      } else {
-        const span = document.createElement('span');
-        span.textContent = 'Keine Karte';
-        preview.appendChild(span);
-        if (removeBtn) removeBtn.disabled = true;
-      }
+    function setImage(key, dataUrl) {
+      const src = typeof dataUrl === 'string' ? dataUrl : '';
+      const preview = document.getElementById(key + 'Preview');
+      document.getElementById(key).value = src;
+      document.getElementById(key + 'Remove').disabled = !src;
+      const content = document.createElement(src ? 'img' : 'span');
+      if (src) { content.src = src; content.alt = IMAGE_FIELDS[key].alt; }
+      else content.textContent = IMAGE_FIELDS[key].empty;
+      preview.replaceChildren(content);
     }
 
     function compressDataUrl(dataUrl, maxDim, quality) {
@@ -615,7 +524,10 @@
             const c = document.createElement('canvas');
             c.width = Math.max(1, Math.round(img.width * scale));
             c.height = Math.max(1, Math.round(img.height * scale));
-            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#fff'; // JPEG kennt keine Transparenz, sonst würde der Grund schwarz
+            ctx.fillRect(0, 0, c.width, c.height);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
             resolve(c.toDataURL('image/jpeg', quality));
           } catch (e) { resolve(null); }
         };
@@ -635,158 +547,104 @@
       });
     }
 
-    function shrinkLargeImagesAsync(id) {
+    async function shrinkLargeImagesAsync(id) {
       const raw = readSlotRaw(id);
       if (!raw || raw.length < 1000000) return;
-      let data;
-      try { data = JSON.parse(raw); } catch (e) { return; }
-      const originals = {};
-      const jobs = [];
-      ['aussehenBild', 'karteBild'].forEach(k => {
-        if (typeof data[k] === 'string' && data[k].startsWith('data:image')) {
-          originals[k] = data[k];
-          jobs.push(compressDataUrl(data[k], 1200, 0.85).then(nd => ({ key: k, nd })));
-        }
+      const before = JSON.parse(raw);
+      const small = { ...before };
+      if (!await shrinkDataImages(small, 1200, 0.85)) return;
+      // Frischen Stand lesen, damit zwischenzeitliche Eingaben nicht überschrieben werden
+      const rawNow = readSlotRaw(id);
+      if (!rawNow) return;
+      const fresh = JSON.parse(rawNow);
+      Object.keys(IMAGE_FIELDS).forEach(key => {
+        if (fresh[key] !== before[key]) return;
+        fresh[key] = small[key];
+        if (id === getActiveSlotId()) setImage(key, small[key]);
       });
-      if (!jobs.length) return;
-      Promise.all(jobs).then(results => {
-        // Frischen Stand lesen, damit zwischenzeitliche Eingaben nicht überschrieben werden
-        const rawNow = readSlotRaw(id);
-        if (!rawNow) return;
-        let fresh;
-        try { fresh = JSON.parse(rawNow); } catch (e) { return; }
-        let changed = false;
-        results.forEach(({ key, nd }) => {
-          if (!nd) return;
-          if (fresh[key] === originals[key] && nd.length < originals[key].length) {
-            fresh[key] = nd;
-            changed = true;
-          }
-        });
-        if (!changed) return;
-        try { writeSlot(id, fresh); } catch (e) { console.error('Automatische Bildverkleinerung fehlgeschlagen:', e); }
-      });
+      try { writeSlot(id, fresh); } catch (e) { console.error('Automatische Bildverkleinerung fehlgeschlagen:', e); }
     }
 
-    function importAussehenBild(event) {
+    async function importImage(key, event) {
       const file = event.target.files[0];
+      const id = getActiveSlotId();
+      event.target.value = '';
       if (!file) return;
-      compressImageFile(file, 1200, 0.85).then(dataUrl => {
+      try {
+        const dataUrl = await compressImageFile(file, 1200, 0.85);
         if (!dataUrl) throw new Error('Bild konnte nicht verarbeitet werden.');
-        setAussehenBild(dataUrl);
+        if (id !== getActiveSlotId()) throw new Error('Der Charakter wurde gewechselt. Bitte wähle das Bild noch einmal aus.');
+        setImage(key, dataUrl);
         save();
-      }).catch(err => uiToast(err.message, 'error')).finally(() => { event.target.value = ''; });
+      } catch (err) {
+        uiToast(err.message, 'error');
+      }
     }
 
-    function importKarteBild(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      compressImageFile(file, 1200, 0.85).then(dataUrl => {
-        if (!dataUrl) throw new Error('Bild konnte nicht verarbeitet werden.');
-        setKarteBild(dataUrl);
-        save();
-      }).catch(err => uiToast(err.message, 'error')).finally(() => { event.target.value = ''; });
-    }
-
-    function clearAussehenBild() {
-      setAussehenBild('');
-      const fileInput = document.getElementById('aussehenBildFile');
-      if (fileInput) fileInput.value = '';
+    function clearImage(key) {
+      setImage(key, '');
       save();
     }
 
-    function clearKarteBild() {
-      setKarteBild('');
-      const fileInput = document.getElementById('karteBildFile');
-      if (fileInput) fileInput.value = '';
-      save();
+    /* Alle abgeleiteten Werte an einer Stelle, für Bogen und PDF. d: Werte nach Feld-ID. */
+    function deriveStats(d) {
+      const int = key => parseInt(d[key], 10) || 0;
+      const attrs = {}, mods = {};
+      Object.keys(attrMap).forEach(k => { attrs[k] = int(attrMap[k]); mods[k] = getMod(attrs[k]); });
+      const lvl = Math.min(20, Math.max(1, int('stufe')));
+      const prof = getProf(lvl);
+      const armor = armorData[d['rüstungstyp']] || armorData['Keine'];
+      const dex = armor.dexCap === null ? mods.GES : armor.dexCap === 0 ? 0 : Math.min(mods.GES, armor.dexCap);
+      const spellAttr = resolveAttrKey(d.zaubattr);
+      // profLevel: 0 nicht geübt, 1 geübt, 2 Expertise
+      const check = (attr, profLevel) => mods[attr] + prof * profLevel;
+      return {
+        attrs, mods, lvl, prof, check,
+        init: mods.GES + int('initiative'),
+        ac: baseAc + armor.bonus + dex + (d.schild ? 2 : 0) + int('ac'),
+        spellDc: 8 + prof + (spellAttr ? mods[spellAttr] : 0),
+        passivePerception: 10 + check('WEI', skillProfs['Wahrnehmung']),
+      };
     }
 
     function updateCalcs() {
-      const attrs = {
-        STR: parseInt(document.getElementById('stärke').value) || 0,
-        GES: parseInt(document.getElementById('geschicklichkeit').value) || 0,
-        KON: parseInt(document.getElementById('konstitution').value) || 0,
-        INT: parseInt(document.getElementById('intelligenz').value) || 0,
-        WEI: parseInt(document.getElementById('weisheit').value) || 0,
-        CHA: parseInt(document.getElementById('charisma').value) || 0,
-      };
+      const d = { schild: document.getElementById('schild').checked };
+      [...Object.values(attrMap), 'stufe', 'initiative', 'rüstungstyp', 'ac', 'zaubattr']
+        .forEach(id => { d[id] = document.getElementById(id).value; });
+      const s = deriveStats(d);
 
-      Object.keys(attrs).forEach(k => {
-        document.getElementById('mod-' + k).textContent = fmtMod(getMod(attrs[k]));
+      Object.keys(s.mods).forEach(k => { document.getElementById('mod-' + k).textContent = fmtMod(s.mods[k]); });
+      if (String(s.lvl) !== d.stufe) document.getElementById('stufe').value = s.lvl;
+      document.getElementById('prof-bonus').textContent = '+' + s.prof;
+      document.getElementById('initiative-display').value = fmtMod(s.init);
+      document.getElementById('ac-auto').value = s.ac;
+      document.getElementById('auto-zaubsg').value = s.spellDc;
+      document.getElementById('passive-perc').textContent = s.passivePerception;
+
+      fertigkeiten.forEach(({ name, attr }) => {
+        updateCheckRow(document.getElementById(`skill-${name}`), name, skillProfs[name], s.check(attr, skillProfs[name]));
       });
-
-      const lvlInput = document.getElementById('stufe');
-      const lvlRaw = parseInt(lvlInput.value);
-      const lvl = Math.min(20, Math.max(1, lvlRaw || 1));
-      if (lvl !== lvlRaw) lvlInput.value = lvl;
-      document.getElementById('prof-bonus').textContent = '+' + getProf(lvl);
-
-      const initBonus = parseInt(document.getElementById('initiative').value) || 0;
-      document.getElementById('initiative-display').value = fmtMod(getMod(attrs.GES) + initBonus);
-
-      const armorType = document.getElementById('rüstungstyp').value;
-      const armor = armorData[armorType] || armorData["Keine"];
-      const dexMod = getMod(attrs.GES);
-      const dexAdd = armor.dexCap === null ? dexMod : (armor.dexCap === 0 ? 0 : Math.min(dexMod, armor.dexCap));
-      const shieldBonus = document.getElementById('schild').checked ? 2 : 0;
-      const acBonus = parseInt(document.getElementById('ac').value) || 0;
-      const acAuto = baseAc + armor.bonus + dexAdd + shieldBonus + acBonus;
-      document.getElementById('ac-auto').value = acAuto;
-
-      const zaubAttrKey = resolveAttrKey(document.getElementById('zaubattr').value);
-      const zaubMod = zaubAttrKey ? getMod(attrs[zaubAttrKey]) : 0;
-      document.getElementById('auto-zaubsg').value = (8 + getProf(lvl) + zaubMod);
-
-      const weiMod = getMod(attrs.WEI);
-      const percProf = skillProfs['Wahrnehmung'] || 0;
-      const percBonus = percProf === 2 ? getProf(lvl) * 2 : percProf === 1 ? getProf(lvl) : 0;
-      document.getElementById('passive-perc').textContent = 10 + weiMod + percBonus;
-
-      fertigkeiten.forEach(s => {
-        const attrKey = s.attr;
-        const profLevel = skillProfs[s.name] || 0;
-        const profBonus = profLevel === 2 ? getProf(lvl) * 2 : profLevel === 1 ? getProf(lvl) : 0;
-        const mod = getMod(attrs[attrKey]) + profBonus;
-        const el = document.getElementById(`skill-${s.name}`);
-        if (el) updateCheckRow(el, s.name, profLevel, mod);
-      });
-
-      savingThrows.forEach(s => {
-        const attrKey = s.attr;
-        const profLevel = savingThrowProfs[attrKey] || 0;
-        const profBonus = profLevel === 2 ? getProf(lvl) * 2 : profLevel === 1 ? getProf(lvl) : 0;
-        const mod = getMod(attrs[attrKey]) + profBonus;
-        const el = document.getElementById(`savingthrow-${attrKey}`);
-        if (el) updateCheckRow(el, s.name, profLevel, mod);
+      savingThrows.forEach(({ name, attr }) => {
+        updateCheckRow(document.getElementById(`savingthrow-${attr}`), name, savingThrowProfs[attr], s.check(attr, savingThrowProfs[attr]));
       });
 
       save();
     }
+
     function toggleSkill(name) {
-      const current = skillProfs[name] || 0;
-      const next = (current + 1) % 3;
-      skillProfs[name] = next;
+      skillProfs[name] = (skillProfs[name] + 1) % 3;
       updateCalcs();
     }
 
     function toggleSavingThrow(attr) {
-      const current = savingThrowProfs[attr] || 0;
-      const next = (current + 1) % 3;
-      savingThrowProfs[attr] = next;
+      savingThrowProfs[attr] = (savingThrowProfs[attr] + 1) % 3;
       updateCalcs();
     }
 
     function rollSavingThrow(attr) {
-      const lvl = Math.min(20, Math.max(1, parseInt(document.getElementById('stufe').value) || 1));
-      const attrInputId = attrMap[attr];
-      const attrValue = parseInt(document.getElementById(attrInputId).value) || 0;
-      const profLevel = savingThrowProfs[attr] || 0;
-      const profBonus = profLevel === 2 ? getProf(lvl) * 2 : profLevel === 1 ? getProf(lvl) : 0;
-      const mod = getMod(attrValue) + profBonus;
+      const mod = parseInt(document.getElementById(`savingthrow-${attr}`).dataset.mod, 10);
       const { roll, total } = rollCheck(`Rettungswurf ${attr}`, mod);
-      const el = document.getElementById('rw-result');
-      if (el) el.textContent = `${attr}: ${roll} ${mod >= 0 ? '+' : ''}${mod} = ${total}`;
+      document.getElementById('rw-result').textContent = `${attr}: ${roll} ${fmtMod(mod)} = ${total}`;
     }
 
     /* ---- Proben direkt vom Bogen würfeln ---- */
@@ -839,11 +697,10 @@
     }
 
     function longRest() {
-      const max = document.getElementById('tpmax').value;
-      const tpakt = document.getElementById('tpakt');
-      const tptemp = document.getElementById('tptemp');
-      if (tpakt) tpakt.value = max || 0;
-      if (tptemp) tptemp.value = 0;
+      const max = parseInt(document.getElementById('tpmax').value, 10) || 0;
+      if (max <= 0) { uiToast('Trage zuerst deine maximalen Trefferpunkte ein.', 'info'); return; }
+      document.getElementById('tpakt').value = max;
+      document.getElementById('tptemp').value = 0;
       save();
       uiToast('Lange Rast: Trefferpunkte sind wieder voll.');
     }
@@ -854,21 +711,15 @@
       save();
     }
 
-    /* ---- Sync-Anbindung (sync.js) ----------------------------------------
-     * Die Brücke nach außen: sync.js läuft als ES-Modul und sieht weder die
-     * `const`-Schlüssel hier noch Funktionen, die nicht explizit am `window`
-     * hängen. Statt Schlüssel zu duplizieren, wird alles benannte übergeben.
-     */
+    /* Was sync.js vom Bogen braucht. */
     window.__dndLocal = {
-      SLOT_PREFIX, SLOT_INDEX_KEY, SLOT_ACTIVE_KEY,
-      readSlotRaw, writeSlot, getSlotIndex, setSlotIndex,
-      getActiveSlotId, setActiveSlotId, renderSlotOptions, load,
+      readSlotRaw, writeSlot, getSlotIndex, setSlotIndex, newSlotId, removeSlot,
+      getActiveSlotId, setActiveSlotId, renderSlotOptions, showActiveSlot, isBlankCharacter,
     };
 
-    /* Meldet eine lokale Änderung an das Sync-Modul. Ohne Anmeldung ist
-     * __cloudSync nicht belegt – die App bleibt dann rein lokal. */
+    /* Meldet eine lokale Änderung an sync.js; ohne Anmeldung merkt es sie sich nur. */
     function notifySyncChange(id) {
-      if (window.__cloudSync && id) window.__cloudSync.onLocalChange(id);
+      if (window.__cloudSync) window.__cloudSync.onLocalChange(id);
     }
 
-    
+    

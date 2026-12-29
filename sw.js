@@ -1,7 +1,6 @@
 /* D&D Charakterbogen – Service Worker (App-Shell offline). */
-const CACHE = 'dnd-char-v40';
+const CACHE = 'dnd-char-v41';
 const ASSETS = [
-  './',
   'index.html',
   'wiki.html',
   'manifest.webmanifest',
@@ -16,6 +15,7 @@ const ASSETS = [
   'js/sync.js',
   'js/editor.js',
   'js/pdf.js',
+  'js/compendium.js',
   'js/dm.js',
   'js/main.js',
   'js/admin.js',
@@ -29,10 +29,22 @@ const ASSETS = [
   'papier.webp'
 ];
 
+/* Cloudflare leitet /wiki.html auf /wiki um. Umgeleitete Antworten lehnt der Browser
+ * bei Seitenaufrufen ab, deshalb nur den Inhalt ablegen. */
+async function store(cache, key, res) {
+  await cache.put(key, res.redirected ? new Response(await res.blob(), { headers: res.headers }) : res);
+}
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())
-  );
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await Promise.all(ASSETS.map(async (path) => {
+      const res = await fetch(path, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(path + ': ' + res.status);
+      await store(cache, path, res);
+    }));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
@@ -44,19 +56,19 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  if (url.origin !== location.origin) return;
-  if (url.pathname.endsWith('/sw.js')) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
 
-  e.respondWith(
-    caches.match(e.request).then((hit) => {
-      if (hit) return hit;
-      return fetch(e.request).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
-        return res;
-      }).catch(() => caches.match('index.html'));
-    })
-  );
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    if (e.request.mode === 'navigate') {
+      const page = /\/wiki(\.html)?$/.test(url.pathname) ? 'wiki.html' : 'index.html';
+      return await cache.match(page) || fetch(e.request);
+    }
+    const hit = await cache.match(e.request);
+    if (hit) return hit;
+    const res = await fetch(e.request);
+    if (res.ok) e.waitUntil(store(cache, e.request, res.clone()));
+    return res;
+  })());
 });

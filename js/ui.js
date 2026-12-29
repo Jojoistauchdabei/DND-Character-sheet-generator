@@ -1,11 +1,8 @@
-/* UI-Schicht: Charakter-Header (Hero) und Seitenstatus. Greift nur lesend/über save() auf den Bogen zu. */
+/* UI-Schicht: Charakter-Header (Hero), Speicherstatus, Menü. Hängt sich an die Funktionen des Bogens. */
 (function () {
   const $ = (id) => document.getElementById(id);
-  const val = (id) => ($(id) ? String($(id).value || '').trim() : '');
-  const num = (id) => {
-    const n = parseInt(val(id), 10);
-    return Number.isFinite(n) ? n : 0;
-  };
+  const val = (id) => $(id).value.trim();
+  const num = (id) => parseInt(val(id), 10) || 0;
 
   function initialsOf(name) {
     const parts = name.split(/\s+/).filter(Boolean);
@@ -33,10 +30,10 @@
     }
     $('heroInitials').textContent = initialsOf(name);
 
-    $('heroAc').textContent = val('ac-auto') || '10';
-    $('heroInit').textContent = val('initiative-display') || '+0';
+    $('heroAc').textContent = val('ac-auto');
+    $('heroInit').textContent = val('initiative-display');
     $('heroSpeed').textContent = (parseFloat(val('bewegungsrate').replace(',', '.')) || 0).toLocaleString('de-DE');
-    $('heroProf').textContent = ($('prof-bonus') && $('prof-bonus').textContent.trim()) || '+2';
+    $('heroProf').textContent = $('prof-bonus').textContent;
 
     const max = Math.max(0, num('tpmax'));
     const cur = Math.max(0, num('tpakt'));
@@ -111,13 +108,12 @@
     }
     $('tpakt').value = cur;
     $('tptemp').value = temp;
-    if (typeof save === 'function') save();
+    save();
     refreshHero();
   };
 
   function wrap(name, after) {
     const original = window[name];
-    if (typeof original !== 'function') return;
     window[name] = function () {
       const result = original.apply(this, arguments);
       after.apply(this, arguments);
@@ -131,10 +127,10 @@
       if (b.classList.contains('active')) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
 
-  ['updateCalcs', 'load', 'longRest', 'switchSlot', 'newSlot', 'deleteSlot', 'resetForm', 'setAussehenBild'].forEach((fn) => wrap(fn, refreshHero));
+  ['updateCalcs', 'load', 'longRest', 'switchSlot', 'newSlot', 'deleteSlot', 'resetForm', 'setImage'].forEach((fn) => wrap(fn, refreshHero));
   wrap('showPage', markPage);
 
   /* Modifikatoren sofort beim Tippen neu berechnen, nicht erst beim Verlassen des Felds. */
@@ -161,7 +157,7 @@
   document.addEventListener('dnd-save', (e) => {
     failed = e.detail === 'error';
     if (failed) setStatus('error');
-    else setStatus(window.__cloudSync && window.__cloudSync.enabled ? 'syncing' : 'local');
+    else if (!window.__cloudSync || !window.__cloudSync.enabled) setStatus('local');
   });
   document.addEventListener('dnd-sync', (e) => { if (!failed) setStatus(e.detail); });
 
@@ -202,8 +198,7 @@
 
   function start() {
     document.body.dataset.page = '1';
-    const first = document.querySelector('#nav > button.active');
-    if (first) first.setAttribute('aria-current', 'page');
+    document.querySelector('#nav > button.active').setAttribute('aria-current', 'page');
     // Die Overlays stehen im Dokument hinter den Skripten, deshalb erst hier.
     uiManageOverlay($('editorOverlay'), closeTextEditor);
     uiManageOverlay($('wikiOverlay'), closeWiki);
@@ -211,6 +206,5 @@
     refreshHero();
     checkAdmin();
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else start();
+  document.addEventListener('DOMContentLoaded', start);
 })();

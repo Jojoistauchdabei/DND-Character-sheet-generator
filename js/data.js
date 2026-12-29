@@ -1,4 +1,4 @@
-/* data – aus index.html ausgelagert, Verhalten unveraendert. */
+/* Regeldaten und gemeinsame Helfer. */
     const klassen = ["Barbar","Barde","Kleriker","Druide","Kämpfer","Mönch","Paladin","Waldläufer","Schurke","Zauberer","Hexenmeister","Magier"];
     const völker = ["Zwerg","Elf","Gnom","Halbelf","Halbork","Halbling","Mensch","Teuflingsblut","Drachenkind"];
     const hintergründe = ["Akoluth","Betrüger","Krimineller","Unterhalter","Volksheld","Gildenhandwerker","Einsiedler","Adliger","Ausgestoßener","Weiser","Seemann","Soldat","Waisenkind","Söldner"];
@@ -18,7 +18,7 @@
 
     const attrAliases = {
       STR: 'STR', GES: 'GES', KON: 'KON', INT: 'INT', WEI: 'WEI', CHA: 'CHA',
-      STÄRKE: 'STR', STAERKE: 'STR', GESCHICKLICHKEIT: 'GES', KONSTITUTION: 'KON',
+      STAERKE: 'STR', GESCHICKLICHKEIT: 'GES', KONSTITUTION: 'KON',
       INTELLIGENZ: 'INT', WEISHEIT: 'WEI', CHARISMA: 'CHA'
     };
     function resolveAttrKey(value) {
@@ -44,22 +44,15 @@
       "Plattenpanzer": { bonus: 8, dexCap: 0 }
     };
 
-    function normalizeSkillProfs(raw) {
-      const normalized = {};
-      fertigkeiten.forEach(s => {
-        let v = raw && raw[s.name];
-        if (v === true) v = 1;
-        if (v === false || v == null) v = 0;
-        if (typeof v === 'string') {
-          const parsed = parseInt(v, 10);
-          v = Number.isNaN(parsed) ? 0 : parsed;
-        }
-        if (typeof v !== 'number') v = 0;
-        v = Math.max(0, Math.min(2, v));
-        normalized[s.name] = v;
-      });
-      return normalized;
+    /* Stufe je Schlüssel: 0 nicht geübt, 1 geübt, 2 Expertise. Alte Stände speicherten true/false. */
+    function normalizeProfs(keys, raw) {
+      return Object.fromEntries(keys.map(key => {
+        const level = Math.trunc(Number(raw && raw[key])) || 0;
+        return [key, Math.max(0, Math.min(2, level))];
+      }));
     }
+    const normalizeSkillProfs = raw => normalizeProfs(fertigkeiten.map(s => s.name), raw);
+    const normalizeSavingThrowProfs = raw => normalizeProfs(savingThrows.map(s => s.attr), raw);
 
     const savingThrows = [
     { name: "Stärke", attr: "STR" }, { name: "Geschicklichkeit", attr: "GES" },
@@ -67,26 +60,8 @@
     { name: "Weisheit", attr: "WEI" }, { name: "Charisma", attr: "CHA" },
   ];
 
-  function normalizeSavingThrowProfs(raw) {
-    const normalized = {};
-    savingThrows.forEach(s => {
-      let v = raw && raw[s.attr];
-      if (v === true) v = 1;
-      if (v === false || v == null) v = 0;
-      if (typeof v === 'string') {
-        const parsed = parseInt(v, 10);
-        v = Number.isNaN(parsed) ? 0 : parsed;
-      }
-      if (typeof v !== 'number') v = 0;
-      v = Math.max(0, Math.min(2, v));
-      normalized[s.attr] = v;
-    });
-    return normalized;
-  }
-
-  let savingThrowProfs = normalizeSavingThrowProfs();
-
-  let skillProfs = normalizeSkillProfs();
+    let savingThrowProfs = normalizeSavingThrowProfs();
+    let skillProfs = normalizeSkillProfs();
     const getMod = (v) => Math.floor((v - 10) / 2);
     const getProf = (lvl) => 2 + Math.floor((lvl - 1) / 4);
     const fmtMod = (v) => v >= 0 ? `+${v}` : `${v}`;
@@ -98,58 +73,46 @@
       return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
     }
 
+    const RICH_TAGS = new Set(['P','BR','DIV','SPAN','B','STRONG','I','EM','U','S','STRIKE','DEL','H1','H2','H3','UL','OL','LI','HR','FONT','BLOCKQUOTE','SUB','SUP']);
+    const RICH_ATTRS = new Set(['align', 'size', 'face', 'color']);
+    const RICH_STYLES = ['text-align', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'color'];
+
     function sanitizeRichHtml(html) {
-      if (html == null) return '';
-      const raw = String(html);
-      if (!raw) return '';
       const tpl = document.createElement('template');
-      tpl.innerHTML = raw;
-      const allowed = new Set(['P','BR','DIV','SPAN','B','STRONG','I','EM','U','S','STRIKE','DEL','H1','H2','H3','UL','OL','LI','HR','FONT','BLOCKQUOTE','SUB','SUP']);
-      const isSafeUrl = (v) => /^(https?:|mailto:|#|\/|\.\/|\.\.\/)/i.test(String(v || '').trim());
+      tpl.innerHTML = html == null ? '' : String(html);
       const clean = (node) => {
         [...node.childNodes].forEach(child => {
-          if (child.nodeType === 1) {
-            const tag = child.tagName;
-            [...child.attributes].forEach(a => {
-              const n = a.name.toLowerCase();
-              const v = a.value;
-              if (n.startsWith('on')) { child.removeAttribute(a.name); return; }
-              if ((n === 'href' || n === 'src' || n === 'xlink:href') && !isSafeUrl(v)) { child.removeAttribute(a.name); return; }
-              if (n === 'style' && /expression|javascript:|url\s*\(/i.test(v)) { child.removeAttribute(a.name); return; }
-              if (!['style','class','size','face','color','href','target','rel'].includes(n)) child.removeAttribute(a.name);
-            });
-            if (tag === 'A') child.setAttribute('rel', 'noopener noreferrer');
-            if (!allowed.has(tag)) {
-              const frag = document.createDocumentFragment();
-              clean(child);
-              while (child.firstChild) frag.appendChild(child.firstChild);
-              child.replaceWith(frag);
-              return;
-            }
-            clean(child);
-          } else if (child.nodeType === 8) {
-            child.remove();
+          if (child.nodeType === 8) { child.remove(); return; }
+          if (child.nodeType !== 1) return;
+          clean(child);
+          if (!RICH_TAGS.has(child.tagName)) {
+            child.replaceWith(...(['SCRIPT', 'STYLE'].includes(child.tagName) ? [] : child.childNodes));
+            return;
           }
+          const styles = RICH_STYLES.map(name => [name, child.style.getPropertyValue(name)]).filter(([, value]) => value);
+          [...child.attributes].forEach(a => { if (!RICH_ATTRS.has(a.name)) child.removeAttribute(a.name); });
+          styles.forEach(([name, value]) => child.style.setProperty(name, value));
         });
       };
       clean(tpl.content);
       return tpl.innerHTML;
     }
 
-
-    /* pdf-lib ist groß und wird nur für den Export gebraucht, deshalb erst bei Bedarf laden. */
-    let pdfLibPromise = null;
-    function ensurePdfLib() {
-      pdfLibPromise = pdfLibPromise || new Promise((resolve, reject) => {
+    /* Große Bibliotheken erst laden, wenn sie gebraucht werden. Nach einem Fehlschlag
+     * versucht es der nächste Aufruf erneut. */
+    const vendorPromises = {};
+    function loadVendor(src) {
+      vendorPromises[src] = vendorPromises[src] || new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = 'vendor/pdf-lib.min.js';
+        script.src = src;
         script.onload = resolve;
         script.onerror = () => {
           script.remove();
-          pdfLibPromise = null; // der nächste Versuch lädt neu
-          reject(new Error('PDF-Lib konnte nicht geladen werden.'));
+          delete vendorPromises[src];
+          reject(new Error(src + ' konnte nicht geladen werden.'));
         };
         document.head.appendChild(script);
       });
-      return pdfLibPromise;
+      return vendorPromises[src];
     }
+    const ensurePdfLib = () => loadVendor('vendor/pdf-lib.min.js');

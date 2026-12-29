@@ -5,7 +5,6 @@
     success: '<path d="M20 6 9 17l-5-5"/>',
     error: '<circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16.5v.01"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 7.5v.01"/>',
-    roll: '<path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="m12 7 5 8.5H7zM12 2v5M3 7l4 8.5M21 7l-4 8.5M12 22l-5-6.5M12 22l5-6.5"/>',
   };
 
   function el(tag, className, text) {

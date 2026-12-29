@@ -1,29 +1,34 @@
-/* sync – Supabase-Anbindung: Accounts (E-Mail) + Cloud-Sync der Charakter-Slots.
- * Laeuft bewusst als klassisches Script (kein Build-Step) und haelt die App
- * funktionsfaehig, wenn der CDN-Ladevorgang fehlschlaegt (z.B. offline). */
+/* sync – Supabase-Anbindung: Konto und Cloud-Sync der Charakter-Slots.
+ * Ohne die Supabase-Bibliothek läuft die App rein lokal weiter. */
 (function () {
   'use strict';
   if (typeof supabase === 'undefined') return;
-  if (typeof SUPABASE_URL === 'undefined' || typeof SUPABASE_ANON_KEY === 'undefined') return;
   const L = window.__dndLocal;
-  if (!L) return;
 
+  // Vor createClient lesen: Supabase räumt die Adresse nach dem Einlesen auf.
+  const linkParams = new URLSearchParams(location.hash.slice(1));
   const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   window.__supabase = client;
   const META_KEY = 'dndCloudMeta';
   const PUSH_DEBOUNCE_MS = 2500;
+  const PULL_TIMEOUT_MS = 60000;
   const PUSH_TIMEOUT_MS = 60000; // plus 1 s je 10.000 Zeichen
+  const RETRY_MIN_MS = 15000;
+  const RETRY_MAX_MS = 300000;
 
   let user = null;
   let pushTimer = null;
+  let retryTimer = null;
+  let retryDelay = RETRY_MIN_MS;
+  let needPull = false; // erst lesen, dann schreiben: sonst überschreibt alter Stand neuen
   let flushing = null; // AbortSignal des laufenden Durchgangs
   let nextPushAt = 0; // erste Aenderung waehrend des Durchgangs + 2,5 s
   let dmDirty = false;
   let channel = null;
+  let channelLost = false;
   let dmEcho = null;
   const dirty = new Set();
   const ownEcho = new Map();
-  const ownDeleteEcho = new Map();
   /* Was wir ueber die Cloud wissen, je Slot (und DM, '#' kommt in Slot-IDs nicht vor):
    *   known  Inhalt, der sicher in der Cloud steht (sonst null: im Zweifel hochladen)
    *   rev    zaehlt Upload-Start, Upload-Ende und fremde Aenderungen, wird nie zurueckgesetzt
@@ -33,17 +38,29 @@
   const DM = '#dm';
   const cloudState = new Map();
 
+  /* Gespeicherter Abgleichstand:
+   *   uid      Konto, zu dem die Angaben gehören
+   *   slots    letzter bekannter Cloud-Zeitstempel je Slot, dm: derselbe für den DM-Stand
+   *   unsent   Slots mit Änderungen, die noch nicht in der Cloud stehen
+   *   deleted  hier gelöschte Slots, deren Löschung die Cloud noch nicht bestätigt hat
+   *   parked   beim Kontowechsel zurückgelegte Slots mit ungesendeten Änderungen, je Konto */
   function readMeta() {
-    try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch (e) { return {}; }
+    let m = {};
+    try { m = JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch (e) { /* neu anfangen */ }
+    return { ...m, slots: m.slots || {}, unsent: m.unsent || {}, deleted: m.deleted || {}, parked: m.parked || {} };
   }
-  function writeMeta(m) { try { localStorage.setItem(META_KEY, JSON.stringify(m)); } catch (e) {} }
-  function markSlotUpdated(id, iso) {
+  function changeMeta(change) {
     const m = readMeta();
-    m.slots = m.slots || {};
-    m.slots[id] = iso;
-    writeMeta(m);
+    change(m);
+    try { localStorage.setItem(META_KEY, JSON.stringify(m)); } catch (e) { console.warn('Sync-Stand nicht gespeichert:', e); }
   }
-  function markDmUpdated(iso) { const m = readMeta(); m.dm = iso; writeMeta(m); }
+  function markSlotUpdated(id, iso) { changeMeta(m => { m.slots[id] = iso; }); }
+  function markDmUpdated(iso) { changeMeta(m => { m.dm = iso; }); }
+  function markUnsent(id) {
+    const m = readMeta();
+    if (m.uid && !m.unsent[id]) changeMeta(x => { x.unsent[id] = true; });
+  }
+  function forgetSlotMeta(id) { changeMeta(m => { delete m.slots[id]; delete m.unsent[id]; }); }
   function slotNameOf(raw) {
     try { return String((JSON.parse(raw) || {}).charaktername || ''); } catch (e) { return ''; }
   }
@@ -90,16 +107,11 @@
     }
     return res;
   }
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
   /* ---- Auth-UI ---------------------------------------------------------- */
   function updateAuthUI() {
     const el = document.getElementById('authStatus');
-    if (!el) return;
     if (user) {
-      el.innerHTML = '<span class="auth-user">' + escapeHtml(user.email || '') + '</span>' +
+      el.innerHTML = '<span class="auth-user">' + escapeHtml(user.email) + '</span>' +
         '<button type="button" class="inactive" onclick="dndSignOut()">Abmelden</button>';
     } else {
       el.innerHTML = '<button type="button" onclick="openAuthModal()">Anmelden</button>';
@@ -124,20 +136,19 @@
     const e = document.getElementById('authEmail');
     const p = document.getElementById('authPassword');
     const err = document.getElementById('authError');
-    if (e) e.value = '';
-    if (p) p.value = '';
-    if (err) { err.textContent = ''; err.style.display = 'none'; }
-    if (o) o.classList.add('active');
-    setTimeout(() => { const first = authMode === 'recovery' ? p : e; if (first) first.focus(); }, 50);
+    e.value = '';
+    p.value = '';
+    err.textContent = '';
+    err.style.display = 'none';
+    o.classList.add('active');
+    setTimeout(() => (authMode === 'recovery' ? p : e).focus(), 50);
   };
   window.closeAuthModal = function () {
-    const o = document.getElementById('authOverlay');
-    if (o) o.classList.remove('active');
+    document.getElementById('authOverlay').classList.remove('active');
   };
 
   function showAuthError(msg) {
     const err = document.getElementById('authError');
-    if (!err) return;
     err.textContent = msg;
     err.style.display = 'block';
   }
@@ -149,6 +160,7 @@
     if (/email not confirmed/i.test(msg)) return 'Bitte bestätige zuerst deine E-Mail-Adresse über den Link in der E-Mail.';
     if (/already registered/i.test(msg)) return 'Für diese E-Mail gibt es schon ein Konto. Bitte melde dich an.';
     if (/rate limit|too many/i.test(msg)) return 'Zu viele Versuche. Bitte warte einen Moment.';
+    if (/different from the old/i.test(msg)) return 'Das ist dein bisheriges Passwort. Bitte wähle ein neues.';
     if (/password/i.test(msg)) return 'Dieses Passwort ist zu schwach. Bitte wähle ein längeres.';
     if (/invalid.*email|email.*invalid/i.test(msg)) return 'Diese E-Mail-Adresse ist ungültig.';
     if (/fetch|network/i.test(msg)) return 'Keine Verbindung zum Server. Bitte prüfe deine Internetverbindung.';
@@ -160,8 +172,8 @@
   }
 
   async function doAuth(mode) {
-    const email = ((document.getElementById('authEmail') || {}).value || '').trim();
-    const pass = (document.getElementById('authPassword') || {}).value || '';
+    const email = document.getElementById('authEmail').value.trim();
+    const pass = document.getElementById('authPassword').value;
     if (!email || pass.length < 6) {
       showAuthError('Bitte gültige E-Mail und Passwort (mindestens 6 Zeichen).');
       return;
@@ -184,7 +196,6 @@
       buttons.forEach(b => { b.disabled = false; });
     }
   }
-  window.dndSignIn = function () { return doAuth('in'); };
   window.dndSignUp = function () { return doAuth('up'); };
   window.dndAuthSubmit = function () { return authMode === 'recovery' ? saveNewPassword() : doAuth('in'); };
 
@@ -221,7 +232,10 @@
   }
 
   window.dndSignOut = async function () {
-    try { await client.auth.signOut(); } catch (e) {}
+    // Nur dieses Gerät abmelden. Ungesendetes bleibt vorgemerkt und folgt bei der nächsten Anmeldung.
+    const { error } = await client.auth.signOut({ scope: 'local' });
+    if (error) { uiToast('Abmelden hat nicht geklappt. Bitte versuche es noch einmal.', 'error'); return; }
+    localStorage.removeItem('dndAdmin');
     location.reload();
   };
 
@@ -230,6 +244,21 @@
     if (flushing) { nextPushAt = nextPushAt || Date.now() + wait; return; }
     if (pushTimer) return;
     pushTimer = setTimeout(flushPush, wait);
+  }
+
+  /* Nach einem Fehlschlag in wachsenden Abständen erneut versuchen. */
+  function scheduleRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(flushPush, retryDelay);
+    retryDelay = Math.min(RETRY_MAX_MS, retryDelay * 2);
+  }
+
+  function withTimeout(promise, ms, abort) {
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => { reject(new Error('Zeitüberschreitung')); abort.abort(); }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }
 
   async function pushDm(uid, signal) {
@@ -252,52 +281,68 @@
     dmEcho = dmIso;
   }
 
-  /* Immer nur ein Durchgang gleichzeitig. Aenderungen waehrenddessen loesen danach den
-   * naechsten aus. Fehlgeschlagenes wartet auf die naechste Aenderung oder 'online'. */
+  /* Immer nur ein Durchgang gleichzeitig: lesen (falls nötig), löschen, hochladen.
+   * Änderungen währenddessen lösen danach den nächsten aus. */
   async function flushPush() {
-    if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+    clearTimeout(pushTimer);
+    pushTimer = null;
     if (!user) return;
     if (flushing) { schedulePush(); return; }
-    const ids = [...dirty].filter(isValidSlotId);
-    const size = ids.reduce((n, id) => n + (L.readSlotRaw(id) || '').length, 0);
-    if (ids.length || dmDirty) announceSync('syncing');
-    dirty.clear();
+    clearTimeout(retryTimer);
     const abort = new AbortController();
     const signal = flushing = abort.signal;
-    let timer;
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => {
-        // Ergebnis unbekannt: alles wieder vormerken, sicher Bekanntes wird uebersprungen.
-        if (flushing === signal) { ids.forEach(id => dirty.add(id)); dmDirty = true; }
-        abort.abort();
-        resolve();
-      }, PUSH_TIMEOUT_MS + size / 10);
-    });
+    let ids = [];
+    let ok = false;
     try {
-      await Promise.race([pushDirty(ids, signal), timeout]);
+      if (needPull) {
+        await withTimeout(pullMerge(signal), PULL_TIMEOUT_MS, abort);
+        if (flushing !== signal) return;
+        needPull = false;
+      }
+      ids = [...dirty].filter(isValidSlotId);
+      if (ids.length || dmDirty) announceSync('syncing');
+      dirty.clear();
+      const size = ids.reduce((n, id) => n + (L.readSlotRaw(id) || '').length, 0);
+      ok = await withTimeout(pushDirty(ids, signal), PUSH_TIMEOUT_MS + size / 10, abort);
+    } catch (e) {
+      console.warn('Cloud-Sync fehlgeschlagen:', (e && e.message) || e);
+      // Ergebnis unbekannt: alles wieder vormerken, sicher Bekanntes wird übersprungen.
+      if (flushing === signal) { ids.forEach(id => dirty.add(id)); dmDirty = true; }
     } finally {
-      clearTimeout(timer);
-      if (flushing === signal) { // sonst hat stopSync() den Durchgang schon abgeloest
+      if (flushing === signal) { // sonst hat stopSync() den Durchgang schon abgelöst
         flushing = null;
-        const wait = nextPushAt - Date.now();
-        if (nextPushAt) schedulePush(Math.min(PUSH_DEBOUNCE_MS, Math.max(0, wait)));
+        announceSync(ok ? 'synced' : 'pending');
+        if (ok) retryDelay = RETRY_MIN_MS; else scheduleRetry();
+        if (nextPushAt) schedulePush(Math.min(PUSH_DEBOUNCE_MS, Math.max(0, nextPushAt - Date.now())));
         nextPushAt = 0;
       }
     }
   }
 
+  /* Vorgemerkte Löschungen senden; true, wenn keine offen bleibt. */
+  async function pushDeletes(uid, signal) {
+    const ids = Object.keys(readMeta().deleted);
+    if (!ids.length) return true;
+    const { error } = await client.from('sheets').delete().eq('user_id', uid).in('slot_id', ids).abortSignal(signal);
+    if (error) { console.warn('Cloud-Löschen fehlgeschlagen:', error.message); return false; }
+    if (user && user.id === uid) changeMeta(m => { ids.forEach(id => { delete m.deleted[id]; }); });
+    return true;
+  }
+
   async function pushDirty(ids, signal) {
     const uid = user.id;
     const failed = new Set();
+    const deleted = await pushDeletes(uid, signal);
     const pushSlot = async (id) => {
       const raw = L.readSlotRaw(id);
-      if (raw === null || raw === undefined) return;
+      if (raw === null) return;
       let payload;
       try { payload = JSON.parse(raw); } catch (e) { return; }
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
-      const safeName = String(slotNameOf(raw) || '').slice(0, 120);
+      if (!isDataObject(payload)) payload = {};
+      const safeName = slotNameOf(raw).slice(0, 120);
       const key = contentKey(safeName, payload);
-      if (cloud(id).known === key) return;
+      const settle = () => { if (localKey(id) === key) changeMeta(m => { delete m.unsent[id]; }); };
+      if (cloud(id).known === key) { settle(); return; }
       const { error, data: pushedRows } = await upload(id, key, client.from('sheets').upsert({
         user_id: user.id,
         slot_id: id,
@@ -315,100 +360,99 @@
         : new Date().toISOString();
       markSlotUpdated(id, pushedIso);
       ownEcho.set(id, pushedIso);
-      pruneEchoes();
+      settle();
     };
     await Promise.all(ids.map(id => pushSlot(id).catch(() => { failed.add(id); })));
     if (user && user.id === uid) failed.forEach(x => dirty.add(x));
     if (dmDirty && flushing === signal) await pushDm(uid, signal);
-    announceSync(failed.size || dmDirty ? 'pending' : 'synced');
+    return deleted && !failed.size && !dmDirty;
   }
 
-  function pruneEchoes() {
-    const now = Date.now();
-    [...ownEcho.entries()].forEach(([id, ts]) => { if (now - ts > 20000) ownEcho.delete(id); });
-    [...ownDeleteEcho.entries()].forEach(([id, ts]) => { if (now - ts > 20000) ownDeleteEcho.delete(id); });
+  /* Lokale Fassung als eigenen Charakter behalten, bevor die Cloud-Fassung sie ersetzt. */
+  function keepLocalCopy(slotId) {
+    const data = JSON.parse(L.readSlotRaw(slotId));
+    if (L.isBlankCharacter(data)) return;
+    const name = data.charaktername || 'Unbenannter Held';
+    data.charaktername = name + ' (Kopie)';
+    const id = L.newSlotId();
+    L.writeSlot(id, data);
+    L.setSlotIndex([...L.getSlotIndex(), { id, name: data.charaktername }]);
+    markUnsent(id);
+    dirty.add(id);
+    uiToast(`„${name}“ wurde auch auf einem anderen Gerät geändert. Deine Fassung von hier liegt jetzt als „${data.charaktername}“ daneben.`, 'info', { sticky: true });
   }
 
-  /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live).
-   * sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand. */
-  function adoptRemoteRow(row, sure) {
-    if (!row || !isValidSlotId(row.slot_id)) return { touched: false, indexChanged: false };
-    // Realtime laesst bei Aenderungen ueber 1 MB grosse Felder weg: solche Zeilen nie uebernehmen.
-    if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
+  /* Eine Remote-Zeile in den lokalen Stand überführen; true, wenn der aktive Slot neu geladen
+   * werden muss. sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand.
+   * live: beide Geräte sind gerade verbunden, dann gewinnt die ungesendete Eingabe hier. */
+  function adoptRemoteRow(row, sure, live) {
     const slotId = row.slot_id;
+    // Realtime lässt bei Änderungen über 1 MB große Felder weg: solche Zeilen nie übernehmen.
+    if (!isValidSlotId(slotId) || !isDataObject(row.data)) return false;
+    const m = readMeta();
+    if (m.deleted[slotId]) return false;
     const key = contentKey(row.name, row.data);
+    const local = localKey(slotId);
+    const ownUpload = cloud(slotId).key === key;
     forget(slotId);
     const iso = row.updated_at || '';
-    let touched = false;
-    let indexChanged = false;
+    const metaIso = m.slots[slotId] || '';
+    const newer = !iso || new Date(iso) > new Date(metaIso || 0);
+
+    if (local !== null && (!newer || local === key || (m.unsent[slotId] && (live || ownUpload)))) {
+      changeMeta(x => {
+        if (newer) x.slots[slotId] = iso;
+        if (local === key) delete x.unsent[slotId];
+      });
+      if (sure && (newer || +new Date(iso) === +new Date(metaIso))) cloud(slotId).known = key;
+      if (cloud(slotId).known !== local) { dirty.add(slotId); if (live) schedulePush(); }
+      return false;
+    }
+
+    try {
+      if (local !== null && m.unsent[slotId]) keepLocalCopy(slotId);
+      L.writeSlot(slotId, row.data);
+    } catch (e) {
+      console.warn('Charakter aus der Cloud passt nicht in den Speicher:', e);
+      uiToast(`„${row.name || 'Unbenannter Held'}“ konnte nicht geladen werden, der Speicher dieses Browsers ist voll.`, 'error');
+      return false;
+    }
+    changeMeta(x => { x.slots[slotId] = iso; delete x.unsent[slotId]; });
+    if (sure) cloud(slotId).known = key; else dirty.add(slotId);
     const idx = L.getSlotIndex();
     const entry = idx.find(s => s.id === slotId);
-    if (!entry) {
-      idx.push({ id: slotId, name: String(row.name || '') });
-      indexChanged = true;
-    } else if (entry.name !== String(row.name || '')) {
-      entry.name = String(row.name || '');
-      indexChanged = true;
-    }
-    const metaIso = (readMeta().slots || {})[slotId] || '';
-    if (!iso || new Date(iso) > new Date(metaIso || 0)) {
-      L.writeSlot(slotId, row.data);
-      markSlotUpdated(slotId, iso);
-      if (sure) cloud(slotId).known = key; else dirty.add(slotId);
-      if (slotId === L.getActiveSlotId()) touched = true;
-    } else {
-      if (sure && +new Date(iso) === +new Date(metaIso)) cloud(slotId).known = key;
-      if (cloud(slotId).known !== localKey(slotId)) dirty.add(slotId);
-    }
-    if (indexChanged) {
-      L.setSlotIndex(idx);
-      L.renderSlotOptions();
-    }
-    return { touched, indexChanged };
+    const name = String(row.name || '');
+    if (!entry) idx.push({ id: slotId, name });
+    else entry.name = name;
+    L.setSlotIndex(idx);
+    L.renderSlotOptions();
+    return slotId === L.getActiveSlotId();
   }
 
-  /* Remote-Gerät hat einen Slot gelöscht. Lokal mitlöschen, außer wenn hier
-   * ungesendete Änderungen liegen (die werden danach wieder hochgeladen). */
+  /* Ein anderes Gerät hat den Slot gelöscht. Hier mitlöschen, außer es liegen
+   * ungesendete Änderungen vor: die legen ihn in der Cloud wieder an. */
   function processRemoteDelete(slotId) {
     forget(slotId);
-    if (!isValidSlotId(slotId) || dirty.has(slotId)) return;
-    const idx = L.getSlotIndex();
-    const rest = idx.filter(s => s.id !== slotId);
-    if (rest.length === idx.length) return;
-    try { localStorage.removeItem(L.slotKeyOf ? L.slotKeyOf(slotId) : 'dndChar_' + slotId); } catch (e) {}
-    const m = readMeta();
-    if (m.slots) { delete m.slots[slotId]; writeMeta(m); }
-    const wasActive = L.getActiveSlotId() === slotId;
-    if (rest.length === 0) {
-      const nid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-      L.writeSlot(nid, {});
-      rest.push({ id: nid, name: '' });
-    }
-    L.setSlotIndex(rest);
-    L.renderSlotOptions();
-    if (wasActive) {
-      L.setActiveSlotId(rest[0].id);
-      if (typeof resetForm === 'function') resetForm();
-      L.load();
-      if (typeof updateCalcs === 'function') updateCalcs();
-    }
+    if (!L.getSlotIndex().some(s => s.id === slotId)) return;
+    if (readMeta().unsent[slotId]) { dirty.add(slotId); schedulePush(); return; }
+    dirty.delete(slotId);
+    forgetSlotMeta(slotId);
+    L.removeSlot(slotId);
   }
 
-  /* Aktiven Slot neu laden. updateCalcs() speichert dabei; war der Slot vorher
-   * gleich dem Cloud-Stand, ist das keine echte Aenderung und kein Upload noetig. */
+  /* Aktiven Slot neu laden. Das gleicht das Format an; war der Slot vorher gleich
+   * dem Cloud-Stand, ist das keine echte Änderung und kein Upload nötig. */
   function reloadActive() {
     const id = L.getActiveSlotId();
     const clean = cloud(id).known !== null && cloud(id).known === localKey(id);
-    if (typeof resetForm === 'function') resetForm();
-    L.load();
-    if (typeof updateCalcs === 'function') updateCalcs();
+    L.showActiveSlot();
     if (!clean) return;
     cloud(id).known = localKey(id);
     dirty.delete(id);
   }
 
   function applyRemoteActive(row) {
-    if (adoptRemoteRow(row, !cloud(row.slot_id).open).touched) reloadActive();
+    if (adoptRemoteRow(row, !cloud(row.slot_id).open, true)) reloadActive();
   }
 
   /* ---- Realtime (Live-Sync über WebSocket) -------------------------------- */
@@ -423,17 +467,14 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sheets', filter: userFilter }, (payload) => {
         try {
           if (payload.eventType === 'DELETE') {
-            processRemoteDelete((payload.old || {}).slot_id);
+            // Löschungen filtert Realtime nicht nach Konto.
+            if (payload.old.user_id === user.id) processRemoteDelete(payload.old.slot_id);
             return;
           }
-          const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
-          if (!row || !isValidSlotId(row.slot_id)) return;
-          if (ownEcho.has(row.slot_id)) {
-            if (String(row.updated_at || '') === String(ownEcho.get(row.slot_id))) {
-              ownEcho.delete(row.slot_id);
-              markSlotUpdated(row.slot_id, row.updated_at || '');
-              return;
-            }
+          const row = payload.new;
+          if (ownEcho.has(row.slot_id) && row.updated_at === ownEcho.get(row.slot_id)) {
+            ownEcho.delete(row.slot_id);
+            return;
           }
           if (isDataObject(row.data) && isOwnEcho(row.slot_id, contentKey(row.name, row.data))) {
             markSlotUpdated(row.slot_id, row.updated_at || '');
@@ -446,9 +487,9 @@
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_state', filter: userFilter }, (payload) => {
         try {
-          const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
-          if (payload.eventType === 'DELETE') forget(DM);
-          if (!row || !isDataObject(row.data)) return;
+          if (payload.eventType === 'DELETE') { forget(DM); return; }
+          const row = payload.new;
+          if (!isDataObject(row.data)) return;
           const key = canon(row.data);
           if (String(row.updated_at || '') === String(dmEcho) || isOwnEcho(DM, key)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
           forget(DM);
@@ -466,57 +507,53 @@
         }
       })
       .subscribe((status) => {
-        if (status === 'CHANNEL_ERROR') {
-          console.warn('Live-Sync: Kanal-Fehler – Geräte tauschen sich erst beim Reload neu aus.');
-          if (channel) { try { client.removeChannel(channel); } catch (e) {} channel = null; }
+        // Die Bibliothek verbindet von selbst neu; danach fehlt, was in der Lücke geschah.
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') channelLost = true;
+        else if (status === 'SUBSCRIBED' && channelLost) {
+          channelLost = false;
+          needPull = true;
+          schedulePush(0);
         }
       });
   }
 
   function unsubscribeRealtime() {
-    if (channel) {
-      try { client.removeChannel(channel); } catch (e) {}
-      channel = null;
-    }
+    if (channel) client.removeChannel(channel);
+    channel = null;
+    channelLost = false;
   }
 
-  async function pullMerge() {
-    pruneEchoes();
+  async function pullMerge(signal) {
     const startUser = user;
     // Stand beim Absenden merken: Pull-Inhalt gilt nur, wenn sich seitdem nichts getan hat.
     const snapshot = () => new Map([...cloudState].map(([id, c]) => [id, c.rev]));
     const unchanged = (before, id) => !cloud(id).open && cloud(id).rev === (before.get(id) || 0);
     let before = snapshot();
-    let rows = null, pullErr = null;
-    try {
-      const res = await client.from('sheets').select('slot_id,name,data,updated_at');
-      rows = res.data; pullErr = res.error;
-    } catch (e) { pullErr = e; }
+    const { data: rows, error: pullErr } = await client.from('sheets').select('slot_id,name,data,updated_at').abortSignal(signal);
     if (user !== startUser) return; // inzwischen abgemeldet oder anderes Konto
     if (pullErr) throw pullErr;
 
-    const m = readMeta();
-    const remoteIds = new Set();
+    const remoteIds = new Set(rows.map(row => row.slot_id));
     let activeTouched = false;
+    rows.forEach(row => { if (adoptRemoteRow(row, unchanged(before, row.slot_id))) activeTouched = true; });
 
-    (rows || []).forEach(row => {
-      if (!isValidSlotId(row && row.slot_id)) return;
-      remoteIds.add(row.slot_id);
-      const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
-      if (r.touched) activeTouched = true;
+    const m = readMeta();
+    L.getSlotIndex().filter(s => !remoteIds.has(s.id)).forEach(({ id }) => {
+      forget(id);
+      if (!m.unsent[id]) {
+        // Auf einem anderen Gerät gelöscht. Eine ganz leere Cloud ist kein Beleg dafür.
+        const deletedElsewhere = m.slots[id] && rows.length;
+        const untouched = !m.slots[id] && isBlankSlot(id);
+        if (deletedElsewhere || (untouched && rows.length)) { forgetSlotMeta(id); L.removeSlot(id); return; }
+        if (untouched) return; // der leere Startcharakter muss nicht in die Cloud
+      }
+      dirty.add(id);
     });
-
-    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) { forget(s.id); dirty.add(s.id); } });
-    const idx = L.getSlotIndex();
-    if (!L.getActiveSlotId() && idx.length > 0) {
-      L.setActiveSlotId(idx[0].id);
-      activeTouched = true;
-    }
 
     let dmTouched = false;
     try {
       before = snapshot();
-      const { data: dmRow, error: dmErr } = await client.from('dm_state').select('data,updated_at').maybeSingle();
+      const { data: dmRow, error: dmErr } = await client.from('dm_state').select('data,updated_at').abortSignal(signal).maybeSingle();
       if (user !== startUser) return;
       if (!dmErr && (!dmRow || isDataObject(dmRow.data))) {
         const sure = unchanged(before, DM);
@@ -541,32 +578,66 @@
     if (activeTouched) reloadActive();
     if (dmTouched) document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
 
-    if ([...dirty].length || dmDirty) schedulePush();
   }
 
-  async function startSync(u) {
-    if (user) return;
-    user = u;
-    updateAuthUI();
-    let pullFailed = false;
-    try { await pullMerge(); } catch (e) {
-      console.warn('Cloud-Sync (Pull) fehlgeschlagen:', (e && e.message) || e);
-      pullFailed = true;
+  function isBlankSlot(id) {
+    try { return L.isBlankCharacter(JSON.parse(L.readSlotRaw(id)) || {}); } catch (e) { return false; }
+  }
+
+  /* Beim Wechsel zu einem anderen Konto dessen Charaktere von denen des alten trennen:
+   * was sicher in der Cloud liegt, verschwindet hier; Ungesendetes wird zurückgelegt.
+   * Nie hochgeladene Charaktere bleiben und kommen ins neue Konto. */
+  function bindAccount(uid) {
+    const m = readMeta();
+    if (m.uid === uid) return;
+    const back = m.parked[uid];
+    delete m.parked[uid];
+    let next = { ...m, uid };
+    if (m.uid) {
+      const mine = L.getSlotIndex().filter(s => m.slots[s.id]);
+      const unsent = mine.filter(s => m.unsent[s.id]);
+      const raws = unsent.map(s => L.readSlotRaw(s.id));
+      mine.forEach(s => L.removeSlot(s.id));
+      unsent.forEach((s, i) => localStorage.setItem('dndChar_' + s.id, raws[i]));
+      if (unsent.length || Object.keys(m.deleted).length) {
+        m.parked[m.uid] = { index: unsent, slots: m.slots, unsent: m.unsent, deleted: m.deleted };
+      }
+      if (unsent.length) uiToast(`Änderungen an ${unsent.map(s => `„${s.name || 'Unbenannter Held'}“`).join(', ')} sind noch nicht in der Cloud. Sie erscheinen wieder, wenn du dich mit dem vorherigen Konto anmeldest.`, 'info', { sticky: true });
+      localStorage.removeItem('dndDM_HP');
+      document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
+      next = { uid, parked: m.parked };
     }
-    announceSync(pullFailed ? 'pending' : 'synced');
-    try { await flushPush(); } catch (e) { announceSync('pending'); }
+    if (back) {
+      Object.assign(next, { slots: back.slots, unsent: back.unsent, deleted: back.deleted });
+      L.setSlotIndex([...L.getSlotIndex(), ...back.index]);
+      L.renderSlotOptions();
+    }
+    localStorage.setItem(META_KEY, JSON.stringify(next));
+  }
+
+  function startSync(u) {
+    if (user && user.id === u.id) return;
+    if (user) stopSync();
+    user = u;
+    bindAccount(u.id);
+    needPull = true;
+    updateAuthUI();
     subscribeRealtime();
+    flushPush();
   }
   function stopSync() {
     unsubscribeRealtime();
+    clearTimeout(pushTimer);
+    clearTimeout(retryTimer);
+    pushTimer = null;
+    retryDelay = RETRY_MIN_MS;
     user = null;
     flushing = null;
     nextPushAt = 0;
     dirty.clear();
     dmDirty = false;
-    cloudState.forEach((c, id) => forget(id));
+    cloudState.forEach((c, id) => { forget(id); c.key = null; });
     ownEcho.clear();
-    ownDeleteEcho.clear();
     updateAuthUI();
   }
 
@@ -574,23 +645,22 @@
   window.__cloudSync = {
     get enabled() { return !!user; },
     onLocalChange(id) {
-      if (!user || !isValidSlotId(id)) return;
+      markUnsent(id);
+      if (!user) return;
+      announceSync('syncing');
       dirty.add(id);
       schedulePush();
     },
     onLocalDelete(id) {
-      if (!user || !isValidSlotId(id)) return;
       dirty.delete(id);
       forget(id);
       ownEcho.delete(id);
-      ownDeleteEcho.set(id, Date.now());
-      const m = readMeta();
-      if (m.slots) { delete m.slots[id]; writeMeta(m); }
-      client.from('sheets')
-        .delete()
-        .match({ user_id: user.id, slot_id: id })
-        .then(r => { if (r && r.error) console.warn('Cloud-Löschen fehlgeschlagen:', r.error.message); })
-        .catch(() => {});
+      changeMeta(m => {
+        if (user || m.slots[id]) m.deleted[id] = true;
+        delete m.slots[id];
+        delete m.unsent[id];
+      });
+      if (user) schedulePush();
     },
     saveDmState() {
       if (!user) return;
@@ -600,18 +670,21 @@
   };
 
   /* ---- Bootstrap -------------------------------------------------------- */
+  if (linkParams.get('error_code')) {
+    history.replaceState(null, '', location.pathname + location.search);
+    uiToast('Dieser Link ist abgelaufen oder wurde schon benutzt. Bitte fordere einen neuen an.', 'error', { sticky: true });
+  }
+
+  // Meldet beim Start auch die gespeicherte Sitzung (INITIAL_SESSION). Das Ereignis
+  // PASSWORD_RECOVERY geht an alle offenen Tabs, gemeint ist nur der mit dem Link.
   client.auth.onAuthStateChange((event, session) => {
-    // Kurz warten: Beim Laden über den E-Mail-Link steht das Fenster noch nicht im Dokument.
-    if (event === 'PASSWORD_RECOVERY') setTimeout(() => window.openAuthModal('recovery'), 300);
-    if (user && event === 'SIGNED_IN') return;
-    if (session && session.user) startSync(session.user);
+    if (event === 'PASSWORD_RECOVERY' && linkParams.get('type') === 'recovery') window.openAuthModal('recovery');
+    if (session) startSync(session.user);
     else if (event === 'SIGNED_OUT') stopSync();
+    else updateAuthUI();
   });
 
-  client.auth.getSession().then(({ data }) => {
-    if (data && data.session && data.session.user) startSync(data.session.user);
-    else updateAuthUI();
-  }).catch(() => updateAuthUI());
-
-  window.addEventListener('online', () => { if (user && (flushing || dirty.size || dmDirty)) schedulePush(); });
+  window.addEventListener('online', () => { if (needPull || dirty.size || dmDirty) flushPush(); });
+  // Wird die App verlassen, nicht erst die Wartezeit abwarten.
+  document.addEventListener('visibilitychange', () => { if (document.hidden && pushTimer) flushPush(); });
 })();
