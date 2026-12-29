@@ -59,6 +59,9 @@
       return isDataObject(data) ? contentKey(slotNameOf(raw).slice(0, 120), data) : null;
     } catch (e) { return null; }
   }
+  /* Fremder Cloud-Stand waehrend eines laufenden Uploads: dessen Antwort sagt dann
+   * nichts mehr ueber den Cloud-Inhalt. Gleicher Inhalt (eigenes Echo) stoert nicht. */
+  function markStale(push, remoteKey) { if (push && push.key !== remoteKey) push.stale = true; }
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -138,12 +141,12 @@
     const dmPayload = isDataObject(dmState) ? dmState : {};
     const key = canon(dmPayload);
     if (!dmInFlight && knownDm === key) return;
-    const push = dmInFlight = {};
+    const push = dmInFlight = { key };
     knownDm = null;
     const { error, data: pushedDmRows } = await client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at');
     const latest = dmInFlight === push;
     if (latest) dmInFlight = null;
-    knownDm = latest && !error ? key : null;
+    knownDm = latest && !error && !push.stale ? key : null;
     if (error) {
       dmDirty = true;
       console.warn('DM-Sync fehlgeschlagen:', error.message);
@@ -183,7 +186,7 @@
       }).select('slot_id,updated_at');
       const latest = inFlight.get(id) === push;
       if (latest) inFlight.delete(id);
-      if (latest && !error) known.set(id, key); else known.delete(id);
+      if (latest && !error && !push.stale) known.set(id, key); else known.delete(id);
       if (error) {
         failed.add(id);
         console.warn('Cloud-Sync (Slot ' + id + ') fehlgeschlagen:', error.message);
@@ -212,6 +215,7 @@
     // Realtime laesst bei Aenderungen ueber 1 MB grosse Felder weg: solche Zeilen nie uebernehmen.
     if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
     const slotId = row.slot_id;
+    markStale(inFlight.get(slotId), contentKey(row.name, row.data));
     const iso = row.updated_at || '';
     let touched = false;
     let indexChanged = false;
@@ -246,6 +250,7 @@
    * ungesendete Änderungen liegen (die werden danach wieder hochgeladen). */
   function processRemoteDelete(slotId) {
     known.delete(slotId);
+    markStale(inFlight.get(slotId), null);
     if (!isValidSlotId(slotId) || dirty.has(slotId)) return;
     const idx = L.getSlotIndex();
     const rest = idx.filter(s => s.id !== slotId);
@@ -319,8 +324,9 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_state', filter: userFilter }, (payload) => {
         try {
           const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
-          if (payload.eventType === 'DELETE') knownDm = null;
+          if (payload.eventType === 'DELETE') { knownDm = null; markStale(dmInFlight, null); }
           if (!row || !isDataObject(row.data)) return;
+          markStale(dmInFlight, canon(row.data));
           if (String(row.updated_at || '') === String(dmEcho)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
           const m = readMeta();
           if (row.updated_at && new Date(row.updated_at) > new Date(m.dm || 0)) {
@@ -352,11 +358,13 @@
 
   async function pullMerge() {
     pruneEchoes();
+    const startUser = user;
     let rows = null, pullErr = null;
     try {
       const res = await client.from('sheets').select('slot_id,name,data,updated_at');
       rows = res.data; pullErr = res.error;
     } catch (e) { pullErr = e; }
+    if (user !== startUser) return; // inzwischen abgemeldet oder anderes Konto
     if (pullErr) throw pullErr;
 
     const m = readMeta();
@@ -380,6 +388,7 @@
     let dmTouched = false;
     try {
       const { data: dmRow, error: dmErr } = await client.from('dm_state').select('data,updated_at').maybeSingle();
+      if (user !== startUser) return;
       if (!dmErr && (!dmRow || isDataObject(dmRow.data))) {
         const metaIso = m.dm || '';
         if (dmRow && dmRow.updated_at && new Date(dmRow.updated_at) > new Date(metaIso || 0)) {
