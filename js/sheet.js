@@ -165,10 +165,7 @@
       });
 
       window.addEventListener('storage', (e) => {
-        // Anderer Tab hat den beschädigten Charakter wiederhergestellt: neu laden statt überschreiben.
-        const restored = e.key === SYNC_META_KEY && waitingSlot !== null
-          && waitingSlot === getActiveSlotId() && !isWaitingForCloud(waitingSlot);
-        if (e.key === SLOT_ACTIVE_KEY || e.key === null || restored) {
+        if (e.key === SLOT_ACTIVE_KEY || e.key === null) {
           resetForm();
           load();
           updateCalcs();
@@ -176,6 +173,7 @@
         }
       });
 
+      setDamagedAside();
       migrateStorage();
       renderSlotOptions();
 
@@ -283,64 +281,38 @@
     function newSlotId() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
     function writeSlot(id, data) { localStorage.setItem(slotKeyOf(id), JSON.stringify(data)); }
 
-    /* ---- Beschädigte Charaktere --------------------------------------------
-     * Der unlesbare Text wandert in eine Sicherung, der Slot wird '{}' und sein
-     * Zeitstempel in den Sync-Metadaten wird '' ("wartet auf die Cloud"). Solange er
-     * wartet, lädt sync.js ihn nicht hoch, und jede Cloud-Version gilt als neuer.
-     * Das Präfix ist kürzer als SLOT_PREFIX, damit es auch bei vollem Speicher passt. */
-    const BACKUP_PREFIX = 'dndBad_';
-    const SYNC_META_KEY = 'dndCloudMeta';
-    let waitingSlot = null;   // Slot im Formular, der beim Laden auf die Cloud wartete
-    let untouchedForm = null; // Inhalt des leeren Formulars, solange nichts eingegeben wurde
-    let unrescued = null;     // Slot, dessen beschädigter Text noch nicht gesichert werden konnte
-
-    function isDamaged(raw) {
-      if (raw === null) return false;
-      try {
-        const d = JSON.parse(raw);
-        return !d || typeof d !== 'object' || Array.isArray(d);
-      } catch (e) { return true; }
-    }
-    /* Höchstens zwei je Charakter: die erste (meist die wertvollste) und die neueste. */
-    function backupKeysOf(id) { return [BACKUP_PREFIX + id, BACKUP_PREFIX + id + '~']; }
-    function removeBackups(id) { backupKeysOf(id).forEach(k => localStorage.removeItem(k)); }
-    function readSyncMeta() {
-      try { return JSON.parse(localStorage.getItem(SYNC_META_KEY)) || {}; } catch (e) { return {}; }
-    }
-    function isWaitingForCloud(id) { return (readSyncMeta().slots || {})[id] === ''; }
-
-    /* Liefert false, wenn der Slot beschädigt ist und nicht gesichert werden konnte;
-     * dann ist alles unverändert. */
-    function rescueDamagedSlot(id) {
-      const raw = readSlotRaw(id);
-      if (!isDamaged(raw)) return true;
-      const [first, latest] = backupKeysOf(id);
-      const kept = localStorage.getItem(first);
-      const key = kept === null || kept === raw ? first : latest;
-      const before = [key, SYNC_META_KEY].map(k => [k, localStorage.getItem(k)]);
-      try {
-        localStorage.removeItem(slotKeyOf(id)); // erst Platz schaffen
-        localStorage.setItem(key, raw);
-        writeSlot(id, {});
-        const meta = readSyncMeta();
-        meta.slots = meta.slots || {};
-        meta.slots[id] = '';
-        localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
-        return true;
-      } catch (e) {
-        localStorage.removeItem(key);
-        localStorage.setItem(slotKeyOf(id), raw);
-        before.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v); });
-        return false;
-      }
-    }
-
-    function reportDamage(id) {
-      const entry = getSlotIndex().find(s => s.id === id);
-      const name = entry && entry.name ? ' „' + entry.name + '“' : '';
-      setTimeout(() => alert('Die gespeicherten Daten des Charakters' + name + ' sind beschädigt und können nicht gelesen werden. '
-        + 'Der beschädigte Text bleibt als Sicherung in diesem Browser erhalten. '
-        + 'Liegt der Charakter in der Cloud, wird er von dort wiederhergestellt, sobald Anmeldung und Verbindung bestehen.'), 0);
+    /* Unlesbare Charaktere sichern (dndBad_<id>) und aus Liste und Sync-Metadaten nehmen.
+     * Leeres wird so nie unter ihrer ID hochgeladen, und der nächste Pull holt sie wie
+     * einen neuen Charakter aus der Cloud. Einträge ohne Daten gehen denselben Weg. */
+    function setDamagedAside() {
+      const names = [];
+      new Set([getActiveSlotId(), ...getSlotIndex().map(s => s.id)]).forEach(id => {
+        const raw = readSlotRaw(id);
+        if (raw === null) return;
+        try {
+          const d = JSON.parse(raw);
+          if (d && typeof d === 'object' && !Array.isArray(d)) return;
+        } catch (e) {}
+        const idx = getSlotIndex();
+        try {
+          localStorage.setItem(slotKeyOf(id), ''); // schafft Platz; wirft bei gesperrtem Speicher, bevor etwas fehlt
+          localStorage.removeItem(slotKeyOf(id));
+          localStorage.setItem('dndBad_' + id, raw); // kürzerer Schlüssel, passt also immer
+          let meta = null;
+          try { meta = JSON.parse(localStorage.getItem('dndCloudMeta')); } catch (e) {}
+          if (meta && meta.slots) {
+            Object.keys(meta.slots).forEach(k => { if (readSlotRaw(k) === null) delete meta.slots[k]; });
+            localStorage.setItem('dndCloudMeta', JSON.stringify(meta));
+          }
+          setSlotIndex(idx.filter(s => readSlotRaw(s.id) !== null));
+          names.push((idx.find(s => s.id === id) || {}).name || '(unbenannt)');
+        } catch (e) {
+          try { localStorage.setItem(slotKeyOf(id), raw); } catch (e2) {}
+        }
+      });
+      if (names.length) setTimeout(() => alert('Diese Charaktere sind beschädigt und nicht mehr lesbar: ' + names.join(', ')
+        + '. Sie stehen nicht mehr in der Liste, der beschädigte Text bleibt aber in diesem Browser gespeichert. '
+        + 'Falls sie in der Cloud liegen, erscheinen sie nach dem Anmelden oder Neuladen der Seite wieder in der Liste.'), 0);
     }
 
      function hasActiveCharacter() {
@@ -377,10 +349,10 @@
       // den ersten Eintrag wiederverwenden statt jedes Mal einen leeren Slot anzulegen.
       const prevIdx = getSlotIndex();
       const id = prevIdx.length > 0 ? prevIdx[0].id : newSlotId();
-      writeSlot(id, legacy && typeof legacy === 'object' ? legacy : {});
       if (!prevIdx.some(s => s.id === id)) prevIdx.push({ id: id, name: String((legacy && legacy.charaktername) || '') });
       setSlotIndex(prevIdx);
       setActiveSlotId(id);
+      try { writeSlot(id, legacy && typeof legacy === 'object' ? legacy : {}); } catch (e) { if (legacy) throw e; }
       localStorage.removeItem('dndChar');
     }
 
@@ -413,6 +385,7 @@
     function switchSlot(id) {
       if (!id || id === getActiveSlotId()) return;
       save();
+      if (readSlotRaw(id) === null) { renderSlotOptions(); return; }
       setActiveSlotId(id);
       resetForm();
       load();
@@ -447,7 +420,7 @@
       if (!window.confirm('Diesen Charakter wirklich löschen?')) return;
       const id = getActiveSlotId();
       localStorage.removeItem(slotKeyOf(id));
-      removeBackups(id);
+      localStorage.removeItem('dndBad_' + id);
       if (window.__cloudSync) window.__cloudSync.onLocalDelete(id);
       const rest = idx.filter(s => s.id !== id);
       setSlotIndex(rest);
@@ -525,7 +498,7 @@
       console.warn('Speichern fehlgeschlagen, Starte Rettungskaskade:', err && err.name);
       const versucheSchreiben = () => {
         try {
-          writeActiveSlot(id, data);
+          writeSlot(id, data);
           syncActiveName(data.charaktername);
           saveWarned = false;
           return true;
@@ -557,27 +530,12 @@
       return id;
     }
 
-    /* Beschädigten Text nie überschreiben, bevor er gesichert ist. */
-    function writeActiveSlot(id, data) {
-      if (unrescued === id) {
-        if (!rescueDamagedSlot(id)) throw new DOMException('QuotaExceededError', 'QuotaExceededError');
-        unrescued = null;
-      }
-      writeSlot(id, data);
-    }
-
     function save() {
       const id = ensureActiveSlot();
+      if (id && id === blockedSlot) return finalSaveFailureAlert(new DOMException('', 'QuotaExceededError'));
       const data = collectData();
-      if (waitingSlot === id && untouchedForm !== null) {
-        // Das leere Formular eines beschädigten Charakters ist keine Eingabe.
-        const form = JSON.stringify(data);
-        if (untouchedForm === '') untouchedForm = form;
-        if (untouchedForm === form) return;
-        untouchedForm = null;
-      }
       try {
-        if (id) writeActiveSlot(id, data);
+        if (id) writeSlot(id, data);
         syncActiveName(data.charaktername);
         saveWarned = false;
       } catch (err) {
@@ -586,24 +544,25 @@
       notifySyncChange(id);
     }
 
+    let blockedSlot = null;
+
     function load() {
       const id = getActiveSlotId();
-      waitingSlot = untouchedForm = unrescued = null;
-      const damaged = isDamaged(readSlotRaw(id));
-      if (damaged) {
-        console.warn('Gespeicherte Charakterdaten sind beschädigt.');
-        if (!rescueDamagedSlot(id)) unrescued = id;
-        reportDamage(id);
+      blockedSlot = null;
+      let data;
+      try {
+        const saved = readSlotRaw(id);
+        if (saved === null) return;
+        data = JSON.parse(saved);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('kein Objekt');
+      } catch (err) {
+        setDamagedAside();
+        if (readSlotRaw(id) !== null) { blockedSlot = id; return; } // nicht sicherbar: nie überschreiben
+        migrateStorage();
+        renderSlotOptions();
+        return load();
       }
-      if (damaged || isWaitingForCloud(id)) {
-        waitingSlot = id;
-        // Der erste save() danach (aus updateCalcs) merkt sich das leere Formular.
-        if (damaged || readSlotRaw(id) === '{}') untouchedForm = '';
-        if (window.__cloudSync) window.__cloudSync.restoreFromCloud();
-      }
-      const saved = readSlotRaw(id);
-      if (!saved || unrescued === id) return;
-      applyData(JSON.parse(saved));
+      applyData(data);
       shrinkLargeImagesAsync(id);
     }
 
@@ -877,7 +836,6 @@
       SLOT_PREFIX, SLOT_INDEX_KEY, SLOT_ACTIVE_KEY,
       readSlotRaw, writeSlot, getSlotIndex, setSlotIndex,
       getActiveSlotId, setActiveSlotId, renderSlotOptions, load,
-      rescueDamagedSlot, backupKeysOf, removeBackups,
     };
 
     /* Meldet eine lokale Änderung an das Sync-Modul. Ohne Anmeldung ist
