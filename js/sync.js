@@ -21,12 +21,14 @@
   const dirty = new Set();
   const ownEcho = new Map();
   const ownDeleteEcho = new Map();
-  /* Zuletzt bekannter Cloud-Inhalt je Slot. Nur im Speicher: ein gespeicherter
-   * Wert koennte nach einem Kontowechsel noetige Uploads ueberspringen. */
-  const known = new Map();
-  const inFlight = new Map();
-  let knownDm = null;
-  let dmInFlight = null;
+  /* Was wir ueber die Cloud wissen, je Slot (und DM, '#' kommt in Slot-IDs nicht vor):
+   *   known  Inhalt, der sicher in der Cloud steht (sonst null: im Zweifel hochladen)
+   *   rev    zaehlt Upload-Start, Upload-Ende und fremde Aenderungen, wird nie zurueckgesetzt
+   *   open   laufende Uploads (auch ueber Abmelden hinweg), key: Inhalt des letzten
+   * Regel: Eine Antwort (Upload oder Pull) setzt known nur, wenn rev seit dem Absenden
+   * gleich blieb und kein anderer Upload laeuft. Nur im Speicher, nie speichern. */
+  const DM = '#dm';
+  const cloudState = new Map();
 
   function readMeta() {
     try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch (e) { return {}; }
@@ -59,9 +61,32 @@
       return isDataObject(data) ? contentKey(slotNameOf(raw).slice(0, 120), data) : null;
     } catch (e) { return null; }
   }
-  /* Fremder Cloud-Stand waehrend eines laufenden Uploads: dessen Antwort sagt dann
-   * nichts mehr ueber den Cloud-Inhalt. Gleicher Inhalt (eigenes Echo) stoert nicht. */
-  function markStale(push, remoteKey) { if (push && push.key !== remoteKey) push.stale = true; }
+  function cloud(id) {
+    if (!cloudState.has(id)) cloudState.set(id, { known: null, rev: 0, open: 0, key: null });
+    return cloudState.get(id);
+  }
+  function forget(id) { const c = cloud(id); c.known = null; c.rev++; }
+  function isOwnEcho(id, key) { const c = cloud(id); return c.open > 0 && c.key === key; }
+  async function upload(id, key, query) {
+    const c = cloud(id);
+    const uid = user.id;
+    forget(id);
+    const rev = c.rev;
+    c.key = key;
+    c.open++;
+    let res;
+    try { res = await query; } catch (e) { res = { error: e }; }
+    const sure = c.rev === rev;
+    forget(id);
+    c.open--;
+    if (!res.error && sure) c.known = key;
+    // Ueberschneidung: unklar, was zuletzt in der Cloud ankam, also noch einmal hochladen.
+    if (!res.error && !sure && !c.open && user && user.id === uid) {
+      if (id === DM) dmDirty = true; else dirty.add(id);
+      schedulePush();
+    }
+    return res;
+  }
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -140,13 +165,8 @@
     const dmState = safeDmState();
     const dmPayload = isDataObject(dmState) ? dmState : {};
     const key = canon(dmPayload);
-    if (!dmInFlight && knownDm === key) return;
-    const push = dmInFlight = { key };
-    knownDm = null;
-    const { error, data: pushedDmRows } = await client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at');
-    const latest = dmInFlight === push;
-    if (latest) dmInFlight = null;
-    knownDm = latest && !error && !push.stale ? key : null;
+    if (cloud(DM).known === key) return;
+    const { error, data: pushedDmRows } = await upload(DM, key, client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at'));
     if (error) {
       dmDirty = true;
       console.warn('DM-Sync fehlgeschlagen:', error.message);
@@ -173,20 +193,13 @@
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
       const key = contentKey(safeName, payload);
-      if (!inFlight.has(id) && known.get(id) === key) return;
-      // Vor dem Senden vergessen: geht nur die Antwort verloren, ist der Cloud-Stand unklar.
-      const push = { key };
-      inFlight.set(id, push);
-      known.delete(id);
-      const { error, data: pushedRows } = await client.from('sheets').upsert({
+      if (cloud(id).known === key) return;
+      const { error, data: pushedRows } = await upload(id, key, client.from('sheets').upsert({
         user_id: user.id,
         slot_id: id,
         name: safeName,
         data: payload,
-      }).select('slot_id,updated_at');
-      const latest = inFlight.get(id) === push;
-      if (latest) inFlight.delete(id);
-      if (latest && !error && !push.stale) known.set(id, key); else known.delete(id);
+      }).select('slot_id,updated_at'));
       if (error) {
         failed.add(id);
         console.warn('Cloud-Sync (Slot ' + id + ') fehlgeschlagen:', error.message);
@@ -209,13 +222,15 @@
     [...ownDeleteEcho.entries()].forEach(([id, ts]) => { if (now - ts > 20000) ownDeleteEcho.delete(id); });
   }
 
-  /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live). */
-  function adoptRemoteRow(row) {
+  /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live).
+   * sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand. */
+  function adoptRemoteRow(row, sure) {
     if (!row || !isValidSlotId(row.slot_id)) return { touched: false, indexChanged: false };
     // Realtime laesst bei Aenderungen ueber 1 MB grosse Felder weg: solche Zeilen nie uebernehmen.
     if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
     const slotId = row.slot_id;
-    markStale(inFlight.get(slotId), contentKey(row.name, row.data));
+    const key = contentKey(row.name, row.data);
+    forget(slotId);
     const iso = row.updated_at || '';
     let touched = false;
     let indexChanged = false;
@@ -232,12 +247,11 @@
     if (!iso || new Date(iso) > new Date(metaIso || 0)) {
       L.writeSlot(slotId, row.data);
       markSlotUpdated(slotId, iso);
-      known.set(slotId, localKey(slotId));
+      if (sure) cloud(slotId).known = key; else dirty.add(slotId);
       if (slotId === L.getActiveSlotId()) touched = true;
     } else {
-      if (+new Date(iso) === +new Date(metaIso)) known.set(slotId, contentKey(row.name, row.data));
-      else known.delete(slotId);
-      if (known.get(slotId) !== localKey(slotId)) dirty.add(slotId);
+      if (sure && +new Date(iso) === +new Date(metaIso)) cloud(slotId).known = key;
+      if (cloud(slotId).known !== localKey(slotId)) dirty.add(slotId);
     }
     if (indexChanged) {
       L.setSlotIndex(idx);
@@ -249,8 +263,7 @@
   /* Remote-Gerät hat einen Slot gelöscht. Lokal mitlöschen, außer wenn hier
    * ungesendete Änderungen liegen (die werden danach wieder hochgeladen). */
   function processRemoteDelete(slotId) {
-    known.delete(slotId);
-    markStale(inFlight.get(slotId), null);
+    forget(slotId);
     if (!isValidSlotId(slotId) || dirty.has(slotId)) return;
     const idx = L.getSlotIndex();
     const rest = idx.filter(s => s.id !== slotId);
@@ -278,18 +291,17 @@
    * gleich dem Cloud-Stand, ist das keine echte Aenderung und kein Upload noetig. */
   function reloadActive() {
     const id = L.getActiveSlotId();
-    const clean = known.has(id) && known.get(id) === localKey(id);
+    const clean = cloud(id).known !== null && cloud(id).known === localKey(id);
     if (typeof resetForm === 'function') resetForm();
     L.load();
     if (typeof updateCalcs === 'function') updateCalcs();
     if (!clean) return;
-    known.set(id, localKey(id));
-    const push = inFlight.get(id);
-    if (!push || push.key === known.get(id)) dirty.delete(id);
+    cloud(id).known = localKey(id);
+    dirty.delete(id);
   }
 
   function applyRemoteActive(row) {
-    if (adoptRemoteRow(row).touched) reloadActive();
+    if (adoptRemoteRow(row, !cloud(row.slot_id).open).touched) reloadActive();
   }
 
   /* ---- Realtime (Live-Sync über WebSocket) -------------------------------- */
@@ -316,6 +328,10 @@
               return;
             }
           }
+          if (isDataObject(row.data) && isOwnEcho(row.slot_id, contentKey(row.name, row.data))) {
+            markSlotUpdated(row.slot_id, row.updated_at || '');
+            return;
+          }
           applyRemoteActive(row);
         } catch (e) {
           console.warn('Live-Sync (sheets) Fehler:', (e && e.message) || e);
@@ -324,19 +340,20 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_state', filter: userFilter }, (payload) => {
         try {
           const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
-          if (payload.eventType === 'DELETE') { knownDm = null; markStale(dmInFlight, null); }
+          if (payload.eventType === 'DELETE') forget(DM);
           if (!row || !isDataObject(row.data)) return;
-          markStale(dmInFlight, canon(row.data));
-          if (String(row.updated_at || '') === String(dmEcho)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
+          const key = canon(row.data);
+          if (String(row.updated_at || '') === String(dmEcho) || isOwnEcho(DM, key)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
+          forget(DM);
           const m = readMeta();
           if (row.updated_at && new Date(row.updated_at) > new Date(m.dm || 0)) {
             try {
               localStorage.setItem('dndDM_HP', JSON.stringify(row.data));
             } catch (e) {}
             markDmUpdated(row.updated_at);
-            knownDm = canon(row.data);
+            if (!cloud(DM).open) cloud(DM).known = key;
             document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
-          } else knownDm = null;
+          }
         } catch (e) {
           console.warn('Live-Sync (dm) Fehler:', (e && e.message) || e);
         }
@@ -359,6 +376,10 @@
   async function pullMerge() {
     pruneEchoes();
     const startUser = user;
+    // Stand beim Absenden merken: Pull-Inhalt gilt nur, wenn sich seitdem nichts getan hat.
+    const snapshot = () => new Map([...cloudState].map(([id, c]) => [id, c.rev]));
+    const unchanged = (before, id) => !cloud(id).open && cloud(id).rev === (before.get(id) || 0);
+    let before = snapshot();
     let rows = null, pullErr = null;
     try {
       const res = await client.from('sheets').select('slot_id,name,data,updated_at');
@@ -374,11 +395,11 @@
     (rows || []).forEach(row => {
       if (!isValidSlotId(row && row.slot_id)) return;
       remoteIds.add(row.slot_id);
-      const r = adoptRemoteRow(row);
+      const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
       if (r.touched) activeTouched = true;
     });
 
-    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) { known.delete(s.id); dirty.add(s.id); } });
+    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) { forget(s.id); dirty.add(s.id); } });
     const idx = L.getSlotIndex();
     if (!L.getActiveSlotId() && idx.length > 0) {
       L.setActiveSlotId(idx[0].id);
@@ -387,20 +408,23 @@
 
     let dmTouched = false;
     try {
+      before = snapshot();
       const { data: dmRow, error: dmErr } = await client.from('dm_state').select('data,updated_at').maybeSingle();
       if (user !== startUser) return;
       if (!dmErr && (!dmRow || isDataObject(dmRow.data))) {
+        const sure = unchanged(before, DM);
+        forget(DM);
         const metaIso = m.dm || '';
         if (dmRow && dmRow.updated_at && new Date(dmRow.updated_at) > new Date(metaIso || 0)) {
           try {
             localStorage.setItem('dndDM_HP', JSON.stringify(dmRow.data));
           } catch (e) {}
           markDmUpdated(dmRow.updated_at);
-          knownDm = canon(dmRow.data);
+          if (sure) cloud(DM).known = canon(dmRow.data); else dmDirty = true;
           dmTouched = true;
         } else {
-          const same = dmRow && +new Date(dmRow.updated_at) === +new Date(readMeta().dm);
-          knownDm = same ? canon(dmRow.data) : null;
+          const same = dmRow && +new Date(dmRow.updated_at) === +new Date(metaIso);
+          if (sure && same) cloud(DM).known = canon(dmRow.data);
           dmDirty = true;
         }
       }
@@ -428,10 +452,7 @@
     user = null;
     dirty.clear();
     dmDirty = false;
-    known.clear();
-    inFlight.clear();
-    knownDm = null;
-    dmInFlight = null;
+    cloudState.forEach((c, id) => forget(id));
     ownEcho.clear();
     ownDeleteEcho.clear();
     updateAuthUI();
@@ -448,7 +469,7 @@
     onLocalDelete(id) {
       if (!user || !isValidSlotId(id)) return;
       dirty.delete(id);
-      known.delete(id);
+      forget(id);
       ownEcho.delete(id);
       ownDeleteEcho.set(id, Date.now());
       const m = readMeta();
