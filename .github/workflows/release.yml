@@ -15,6 +15,12 @@ permissions:
   contents: write
   checks: write
 
+# Tag-Push und manueller Start fuer denselben Tag liefen bisher doppelt.
+# Der neuere Lauf ersetzt den aelteren und laedt alle Assets neu hoch.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   desktop:
     strategy:
