@@ -1,11 +1,15 @@
 /* D&D Charakterbogen – Service Worker (App-Shell offline). */
-const CACHE = 'dnd-char-v24';
+const CACHE = 'dnd-char-v25';
 const ASSETS = [
   './',
   'index.html',
   'wiki.html',
   'manifest.webmanifest',
   'css/styles.css',
+  'vendor/pdf-lib.min.js',
+  'vendor/supabase.js',
+  'js/theme.js',
+  'js/feedback.js',
   'js/data.js',
   'js/supabase-config.js',
   'js/sheet.js',
@@ -14,10 +18,15 @@ const ASSETS = [
   'js/pdf.js',
   'js/dm.js',
   'js/main.js',
+  'js/admin.js',
   'js/ui.js',
+  'fonts/inter-latin-wght-normal.woff2',
+  'fonts/inter-latin-ext-wght-normal.woff2',
+  'fonts/cinzel-latin-wght-normal.woff2',
+  'fonts/cinzel-latin-ext-wght-normal.woff2',
   'icons/icon-192.png',
   'icons/icon-512.png',
-  'altes_Papier.png'
+  'papier.webp'
 ];
 
 self.addEventListener('install', (e) => {

@@ -2,7 +2,7 @@
 
 function adminInvokeStats() {
   const client = window.__supabase;
-  if (!client) return Promise.reject(new Error('Supabase ist nicht verfuegbar.'));
+  if (!client) return Promise.reject(new Error('Supabase ist nicht verfügbar.'));
   return client.functions.invoke('admin-stats').then(function (res) {
     if (res && res.error) return Promise.reject(res.error);
     return res.data;
@@ -14,7 +14,10 @@ function loadAdminStats() {
   if (!content) return;
   content.innerHTML = '<div class="admin-loading">Statistiken werden geladen ...</div>';
   adminInvokeStats()
-    .then(function (data) { renderAdminDashboard(data); })
+    .then(function (data) {
+      renderAdminDashboard(data);
+      try { localStorage.setItem('dndAdmin', '1'); } catch (e) { /* Tab bleibt dann über #admin erreichbar */ }
+    })
     .catch(function (err) { renderAdminError(err); });
 }
 
@@ -24,7 +27,7 @@ function renderAdminError(err) {
   let msg = 'Statistiken konnten nicht geladen werden.';
   if (err) {
     const status = (err.context && err.context.status) ? err.context.status : ((err.status) ? err.status : 0);
-    if (status === 403) msg = 'Kein Admin-Recht fuer dieses Konto.';
+    if (status === 403) msg = 'Kein Admin-Recht für dieses Konto.';
     else if (status === 401) msg = 'Bitte zuerst anmelden.';
   }
   content.innerHTML = '<div class="admin-error">' + msg + '</div>';
@@ -87,8 +90,8 @@ function renderAdminDashboard(data) {
     ['stat-total-users', o.totalUsers, 'Registrierte Nutzer'],
     ['stat-active-users', o.activeUsers30d, 'Aktive (30 Tage)'],
     ['stat-total-chars', o.totalCharacters, 'Charaktere'],
-    ['stat-total-dm', o.totalDmStates, 'DM-Zustaende'],
-    ['stat-avg-chars', o.charactersPerUser, 'Durchschnittlich pro Nutzer']
+    ['stat-total-dm', o.totalDmStates, 'DM-Zustände'],
+    ['stat-avg-chars', o.charactersPerUser, 'Charaktere pro Nutzer']
   ];
   statCards.forEach(function (c) {
     statsHtml = statsHtml +
@@ -145,12 +148,12 @@ function renderAdminDashboard(data) {
         '<div id="adminChartSignups"></div>' +
       '</div>' +
       '<div class="box">' +
-        '<div class="admin-chart-title">Charakter-Aktivitaet (letzte 30 Tage)</div>' +
+        '<div class="admin-chart-title">Charakter-Aktivität (letzte 30 Tage)</div>' +
         '<div id="adminChartUpdates"></div>' +
       '</div>' +
     '</div>' +
     '<div class="box">' +
-      '<div class="admin-chart-title">DM-HP-Aenderungen (letzte 30 Tage)</div>' +
+      '<div class="admin-chart-title">DM-TP-Änderungen (letzte 30 Tage)</div>' +
       '<div id="adminChartDm"></div>' +
     '</div>' +
     '<div class="admin-grid2">' +

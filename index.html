@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#f3ede3" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141113" media="(prefers-color-scheme: dark)">
@@ -14,12 +14,13 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <title>D&D 5E Charakterbogen</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <meta name="description" content="Digitaler 5E-Charakterbogen auf Deutsch: Werte, Zauber und Inventar verwalten, Proben würfeln, als PDF sichern – auch offline.">
+  <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Zum Inhalt springen</a>
   <div class="app">
     <aside class="sidebar" aria-label="Navigation">
       <div class="brand">
@@ -34,48 +35,58 @@
         <label for="charSlots">Aktiver Charakter</label>
         <select id="charSlots" onchange="switchSlot(this.value)"></select>
         <div class="slot-actions">
-          <button type="button" onclick="newSlot()">
+          <button type="button" onclick="newSlot()" title="Neuen Charakter anlegen">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-            Neu
+            <span>Neu</span>
           </button>
-          <button type="button" class="inactive" onclick="deleteSlot()">Löschen</button>
+          <button type="button" class="inactive delete-slot" onclick="deleteSlot()">Löschen</button>
         </div>
       </div>
+      <button type="button" class="menu-toggle" id="menuToggle" aria-expanded="false" aria-controls="sidebarMenu" aria-label="Menü"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 
       <nav class="nav" id="nav" aria-label="Seiten"></nav>
 
-      <div class="sidebar-footer">
-        <div class="sidebar-section-label">Datei</div>
+      <div class="sidebar-footer" id="sidebarMenu">
+        <div class="save-status" id="saveStatus" data-state="local"><span class="save-dot" aria-hidden="true"></span><span id="saveStatusText">Auf diesem Gerät gespeichert</span></div>
+        <div class="sidebar-section-label">Sichern &amp; Laden</div>
         <div class="file-actions">
           <button type="button" class="ghost-button" onclick="exportJSON()">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V3M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
-            JSON exportieren
+            Als JSON sichern
           </button>
           <button type="button" class="ghost-button" onclick="document.getElementById('importFile').click()">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M17 8l-5-5-5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
-            JSON importieren
+            JSON laden
           </button>
           <button type="button" class="ghost-button" onclick="exportPDF()">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/></svg>
-            PDF exportieren
+            Als PDF sichern
           </button>
           <button type="button" class="ghost-button" onclick="document.getElementById('importPdfFile').click()">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v6M9 15l3-3 3 3"/></svg>
-            PDF importieren
+            PDF laden
           </button>
           <button type="button" class="ghost-button" onclick="location.href='wiki.html'">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-            Wiki-Seite
+            Nachschlagewerk
+          </button>
+          <button type="button" class="ghost-button" onclick="cycleTheme()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
+            <span data-theme-label>Darstellung: System</span>
+          </button>
+          <button type="button" class="ghost-button menu-only" onclick="deleteSlot()">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></svg>
+            Charakter löschen
           </button>
         </div>
         <input id="importFile" type="file" accept=".json" onchange="importJSON(event)" hidden>
         <input id="importPdfFile" type="file" accept=".pdf,application/pdf" onchange="importPDF(event)" hidden>
         <div id="authStatus" class="auth-status"></div>
-        <span class="version-tag">BUILD 11.11.2026-14</span>
+        <span class="version-tag">Version 28.12.2026</span>
       </div>
     </aside>
 
-    <main class="container">
+    <main class="container" id="main" tabindex="-1">
     <section class="hero" aria-label="Charakterübersicht">
       <div class="hero-id">
         <div class="hero-avatar" id="heroAvatar" aria-hidden="true"><span id="heroInitials">?</span></div>
@@ -87,20 +98,20 @@
       </div>
       <dl class="hero-stats">
         <div class="hero-stat"><dt>RK</dt><dd id="heroAc">10</dd></div>
-        <div class="hero-stat"><dt>Initiative</dt><dd id="heroInit">+0</dd></div>
-        <div class="hero-stat"><dt>Bewegung</dt><dd id="heroSpeed">0 m</dd></div>
+        <div class="hero-stat"><dt>Initiative</dt><dd><button type="button" class="roll-value" id="heroInit" onclick="rollInitiative()" title="Initiative würfeln">+0</button></dd></div>
+        <div class="hero-stat"><dt>Bewegung</dt><dd><span id="heroSpeed">0</span><span class="unit"> m</span></dd></div>
         <div class="hero-stat"><dt>Übung</dt><dd id="heroProf">+2</dd></div>
       </dl>
       <div class="hero-hp">
         <div class="hero-hp-head">
-          <span class="hero-hp-label">Trefferpunkte</span>
+          <span class="hero-hp-label" id="heroHpLabel">Trefferpunkte</span>
           <span class="hero-hp-text" id="heroHpText">0 / 0</span>
         </div>
         <div class="hero-hp-bar" role="progressbar" aria-label="Trefferpunkte" aria-valuemin="0" id="heroHpBar">
           <div class="hero-hp-fill" id="heroHpFill"></div>
           <div class="hero-hp-temp" id="heroHpTemp"></div>
         </div>
-        <div class="hero-hp-actions">
+        <div class="hero-hp-actions" role="group" aria-label="Trefferpunkte ändern">
           <label class="sr-only" for="heroHpAmount">Betrag</label>
           <input type="number" id="heroHpAmount" min="1" value="1" inputmode="numeric">
           <button type="button" onclick="heroAdjustHp(-1)">Schaden</button>
@@ -112,36 +123,47 @@
 
     <!-- SEITE 1 -->
     <div class="page active" id="page1">
+      <section class="welcome" id="welcomeCard" aria-labelledby="welcomeTitle" hidden>
+        <div>
+          <h2 id="welcomeTitle">Erschaffe deinen Helden</h2>
+          <p>Der Assistent führt dich in fünf Schritten durch Volk, Klasse und Attribute. Oder fülle den Bogen unten direkt aus – alles wird automatisch gespeichert.</p>
+        </div>
+        <div class="welcome-actions">
+          <button type="button" onclick="showPage('DM'); showDMTab('dmCreator')">Assistent starten</button>
+          <button type="button" class="inactive" onclick="document.getElementById('importPdfFile').click()">PDF laden</button>
+          <button type="button" class="inactive" onclick="document.getElementById('importFile').click()">JSON laden</button>
+        </div>
+      </section>
       <div class="box">
         <div class="grid3">
           <div>
-            <label>Charaktername</label>
+            <label for="charaktername">Charaktername</label>
             <input type="text" id="charaktername" onchange="save()">
           </div>
           <div>
-            <label>Spielername</label>
+            <label for="spielername">Spielername</label>
             <input type="text" id="spielername" onchange="save()">
           </div>
           <div>
-            <label>Erfahrungspunkte</label>
+            <label for="erfahrungspunkte">Erfahrungspunkte</label>
             <input type="number" id="erfahrungspunkte" onchange="save()">
           </div>
         </div>
         <div class="grid4" style="margin-top: 12px;">
           <div>
-            <label>Klasse</label>
+            <label for="klasse">Klasse</label>
             <input type="text" id="klasse" onchange="save()">
           </div>
           <div>
-            <label>Stufe</label>
+            <label for="stufe">Stufe</label>
             <input type="number" id="stufe" min="1" max="20" onchange="save(); updateCalcs()">
           </div>
           <div>
-            <label>Volk</label>
+            <label for="volk">Volk</label>
             <input type="text" id="volk" onchange="save()">
           </div>
           <div>
-            <label>Hintergrund</label>
+            <label for="hintergrund">Hintergrund</label>
             <input type="text" id="hintergrund" onchange="save()">
           </div>
         </div>
@@ -150,38 +172,38 @@
       <div class="grid6">
         <div class="attr-tile">
           <div class="attr-tile-abbr">STR</div>
-          <div class="attr-tile-mod" id="mod-STR">+0</div>
-          <input aria-label="Stärke Wert" type="number" id="stärke" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <button type="button" class="attr-tile-mod roll-value" id="mod-STR" onclick="rollAttribute('STR')" title="Stärke-Probe würfeln">+0</button>
+          <input aria-label="Stärke Wert" type="number" id="stärke" min="1" max="30" value="10" onchange="save(); updateCalcs()">
           <div class="attr-tile-name">Stärke</div>
         </div>
         <div class="attr-tile">
           <div class="attr-tile-abbr">GES</div>
-          <div class="attr-tile-mod" id="mod-GES">+0</div>
-          <input aria-label="Geschicklichkeit Wert" type="number" id="geschicklichkeit" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <button type="button" class="attr-tile-mod roll-value" id="mod-GES" onclick="rollAttribute('GES')" title="Geschicklichkeit-Probe würfeln">+0</button>
+          <input aria-label="Geschicklichkeit Wert" type="number" id="geschicklichkeit" min="1" max="30" value="10" onchange="save(); updateCalcs()">
           <div class="attr-tile-name">Geschicklichkeit</div>
         </div>
         <div class="attr-tile">
           <div class="attr-tile-abbr">KON</div>
-          <div class="attr-tile-mod" id="mod-KON">+0</div>
-          <input aria-label="Konstitution Wert" type="number" id="konstitution" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <button type="button" class="attr-tile-mod roll-value" id="mod-KON" onclick="rollAttribute('KON')" title="Konstitution-Probe würfeln">+0</button>
+          <input aria-label="Konstitution Wert" type="number" id="konstitution" min="1" max="30" value="10" onchange="save(); updateCalcs()">
           <div class="attr-tile-name">Konstitution</div>
         </div>
         <div class="attr-tile">
           <div class="attr-tile-abbr">INT</div>
-          <div class="attr-tile-mod" id="mod-INT">+0</div>
-          <input aria-label="Intelligenz Wert" type="number" id="intelligenz" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <button type="button" class="attr-tile-mod roll-value" id="mod-INT" onclick="rollAttribute('INT')" title="Intelligenz-Probe würfeln">+0</button>
+          <input aria-label="Intelligenz Wert" type="number" id="intelligenz" min="1" max="30" value="10" onchange="save(); updateCalcs()">
           <div class="attr-tile-name">Intelligenz</div>
         </div>
         <div class="attr-tile">
           <div class="attr-tile-abbr">WEI</div>
-          <div class="attr-tile-mod" id="mod-WEI">+0</div>
-          <input aria-label="Weisheit Wert" type="number" id="weisheit" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <button type="button" class="attr-tile-mod roll-value" id="mod-WEI" onclick="rollAttribute('WEI')" title="Weisheit-Probe würfeln">+0</button>
+          <input aria-label="Weisheit Wert" type="number" id="weisheit" min="1" max="30" value="10" onchange="save(); updateCalcs()">
           <div class="attr-tile-name">Weisheit</div>
         </div>
         <div class="attr-tile">
           <div class="attr-tile-abbr">CHA</div>
-          <div class="attr-tile-mod" id="mod-CHA">+0</div>
-          <input aria-label="Charisma Wert" type="number" id="charisma" min="1" max="30" value="0" onchange="save(); updateCalcs()">
+          <button type="button" class="attr-tile-mod roll-value" id="mod-CHA" onclick="rollAttribute('CHA')" title="Charisma-Probe würfeln">+0</button>
+          <input aria-label="Charisma Wert" type="number" id="charisma" min="1" max="30" value="10" onchange="save(); updateCalcs()">
           <div class="attr-tile-name">Charisma</div>
         </div>
       </div>
@@ -190,15 +212,15 @@
         <div class="box">
           <div class="quick-row">
             <div class="quick-cell">
-              <label>Inspiration</label>
-              <div id="inspiration-box" role="button" tabindex="0" aria-label="Inspiration umschalten" onclick="toggleInspiration()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleInspiration(); }"></div>
+              <span class="field-label" id="inspirationLabel">Inspiration</span>
+              <button type="button" id="inspiration-box" aria-labelledby="inspirationLabel" aria-pressed="false" onclick="toggleInspiration()"></button>
             </div>
             <div class="quick-cell">
-              <label>Übungsbonus</label>
+              <span class="field-label">Übungsbonus</span>
               <div class="prof-value" id="prof-bonus">+2</div>
             </div>
             <div class="quick-cell quick-cell-end">
-              <button type="button" class="inactive" onclick="longRest()">Lange Rast</button>
+              <button type="button" class="inactive" onclick="longRest()" title="Trefferpunkte auffüllen">Lange Rast</button>
             </div>
           </div>
 
@@ -208,17 +230,17 @@
             <div class="divider-line"></div>
           </div>
 
-          <div class="grid4" style="margin-bottom: 12px;">
+          <div class="grid4 armor-row" style="margin-bottom: 12px;">
             <div class="display-value">
-              <input type="text" id="ac-auto" disabled value="10">
-              <div class="display-value-label">Rüstungsklasse Auto</div>
+              <input type="text" id="ac-auto" aria-label="Rüstungsklasse berechnet" disabled value="10">
+              <div class="display-value-label">Rüstungsklasse</div>
             </div>
             <div>
-              <label>Rüstungsklasse Bonus</label>
+              <label for="ac">RK-Bonus</label>
               <input type="number" id="ac" value="0" onchange="save(); updateCalcs()">
             </div>
             <div>
-              <label>Rüstungsart</label>
+              <label for="rüstungstyp">Rüstung</label>
               <select id="rüstungstyp" onchange="save(); updateCalcs()">
                 <option value="Keine">Keine</option>
                 <optgroup label="Leichte Rüstung">
@@ -242,40 +264,40 @@
               </select>
             </div>
             <div>
-              <label>Schild</label>
-              <div class="checkbox-field">
+              <span class="field-label">Schild</span>
+              <label class="checkbox-field">
                 <input type="checkbox" id="schild" onchange="save(); updateCalcs()">
-                <span>Getragen</span>
-              </div>
+                <span>Getragen (+2)</span>
+              </label>
             </div>
           </div>
 
           <div class="grid3" style="margin-bottom: 12px;">
             <div>
-              <label>Initiative Bonus</label>
+              <label for="initiative">Initiative-Bonus</label>
               <input type="number" id="initiative" value="0" onchange="save(); updateCalcs()">
             </div>
             <div class="display-value">
-              <input type="text" id="initiative-display" disabled value="+0">
-              <div class="display-value-label">Initiative gesamt</div>
+              <input type="text" id="initiative-display" aria-label="Initiative berechnet" disabled value="+0">
+              <div class="display-value-label">Initiative</div>
             </div>
             <div>
-              <label>Bewegungsrate (m)</label>
-              <input type="number" id="bewegungsrate" value="0" onchange="save()">
+              <label for="bewegungsrate">Bewegung (m)</label>
+              <input type="number" id="bewegungsrate" min="0" step="0.5" value="9" onchange="save()">
             </div>
           </div>
 
           <div class="grid3" style="margin-bottom: 12px;">
             <div>
-              <label>TP Maximum</label>
+              <label for="tpmax">TP maximal</label>
               <input type="number" id="tpmax" min="0" value="0" onchange="save()">
             </div>
             <div>
-              <label>TP Aktuell</label>
+              <label for="tpakt">TP aktuell</label>
               <input type="number" id="tpakt" min="0" value="0" onchange="save()">
             </div>
             <div>
-              <label>TP Temporär</label>
+              <label for="tptemp">TP temporär</label>
               <input type="number" id="tptemp" min="0" value="0" onchange="save()">
             </div>
           </div>
@@ -287,51 +309,61 @@
             <div class="divider-line"></div>
           </div>
           <div id="rettungswuerfe-list"></div>
-          <div style="margin-top: 8px; background: var(--surface-strong); border: 1px solid var(--border); padding: 6px 8px; font-size: 12px; text-align: center;">
-            <strong>Letzte Rettungswurf-Probe: <span id="rw-result">-</span></strong>
+          <div class="result-line">
+            Letzter Rettungswurf <strong id="rw-result">–</strong>
           </div>
 
-          <div class="divider">
+        </div>
+
+        <div class="box">
+          <div class="divider divider-first">
             <div class="divider-line"></div>
             <div class="divider-title">Fertigkeiten</div>
             <div class="divider-line"></div>
           </div>
           <div id="fertigkeiten-list"></div>
-          <div style="margin-top: 12px; background: var(--surface-strong); border: 1px solid var(--border); padding: 6px 8px; font-size: 12px; text-align: center;">
-            <strong>Passive Wahrnehmung: <span id="passive-perc">10</span></strong>
+          <div class="result-line">
+            Passive Wahrnehmung <strong id="passive-perc">10</strong>
           </div>
+          <p class="list-hint">Auf eine Zeile tippen: nicht geübt → geübt → Expertise.</p>
         </div>
+      </div>
 
-        <div class="box textarea-field notes-column">
+      <div class="box textarea-field notes-grid">
+        <div class="note-field">
           <div class="field-header">
-            <label>Persönlichkeitsmerkmale</label>
-            <button type="button" class="mini-button" onclick="openTextEditor('persönlichkeit', 'Persönlichkeitsmerkmale')">✎ Texteditor</button>
+            <span class="field-label" id="lbl-persönlichkeit">Persönlichkeitsmerkmale</span>
+            <button type="button" class="mini-button" onclick="openTextEditor('persönlichkeit', 'Persönlichkeitsmerkmale')">Bearbeiten</button>
           </div>
-          <div id="persönlichkeit" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('persönlichkeit', 'Persönlichkeitsmerkmale')"></div>
-
+          <div id="persönlichkeit" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-persönlichkeit" data-placeholder="Wie verhält sich dein Charakter?" contenteditable="true" oninput="save()" ondblclick="openTextEditor('persönlichkeit', 'Persönlichkeitsmerkmale')"></div>
+        </div>
+        <div class="note-field">
           <div class="field-header">
-            <label>Ideale</label>
-            <button type="button" class="mini-button" onclick="openTextEditor('ideale', 'Ideale')">✎ Texteditor</button>
+            <span class="field-label" id="lbl-ideale">Ideale</span>
+            <button type="button" class="mini-button" onclick="openTextEditor('ideale', 'Ideale')">Bearbeiten</button>
           </div>
-          <div id="ideale" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('ideale', 'Ideale')"></div>
-
+          <div id="ideale" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-ideale" data-placeholder="Woran glaubt er fest?" contenteditable="true" oninput="save()" ondblclick="openTextEditor('ideale', 'Ideale')"></div>
+        </div>
+        <div class="note-field">
           <div class="field-header">
-            <label>Bindungen</label>
-            <button type="button" class="mini-button" onclick="openTextEditor('bindungen', 'Bindungen')">✎ Texteditor</button>
+            <span class="field-label" id="lbl-bindungen">Bindungen</span>
+            <button type="button" class="mini-button" onclick="openTextEditor('bindungen', 'Bindungen')">Bearbeiten</button>
           </div>
-          <div id="bindungen" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('bindungen', 'Bindungen')"></div>
-
+          <div id="bindungen" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-bindungen" data-placeholder="Wer oder was ist ihm wichtig?" contenteditable="true" oninput="save()" ondblclick="openTextEditor('bindungen', 'Bindungen')"></div>
+        </div>
+        <div class="note-field">
           <div class="field-header">
-            <label>Makel</label>
-            <button type="button" class="mini-button" onclick="openTextEditor('makel', 'Makel')">✎ Texteditor</button>
+            <span class="field-label" id="lbl-makel">Makel</span>
+            <button type="button" class="mini-button" onclick="openTextEditor('makel', 'Makel')">Bearbeiten</button>
           </div>
-          <div id="makel" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('makel', 'Makel')"></div>
-
+          <div id="makel" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-makel" data-placeholder="Welche Schwäche bringt ihn in Schwierigkeiten?" contenteditable="true" oninput="save()" ondblclick="openTextEditor('makel', 'Makel')"></div>
+        </div>
+        <div class="note-field note-wide">
           <div class="field-header">
-            <label>Notizen</label>
-            <button type="button" class="mini-button" onclick="openTextEditor('notizen', 'Notizen')">✎ Texteditor</button>
+            <span class="field-label" id="lbl-notizen">Notizen</span>
+            <button type="button" class="mini-button" onclick="openTextEditor('notizen', 'Notizen')">Bearbeiten</button>
           </div>
-          <div id="notizen" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('notizen', 'Notizen')"></div>
+          <div id="notizen" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-notizen" data-placeholder="Quests, Verbündete, offene Fragen …" contenteditable="true" oninput="save()" ondblclick="openTextEditor('notizen', 'Notizen')"></div>
         </div>
       </div>
     </div>
@@ -341,41 +373,41 @@
       <div class="box">
         <div class="grid6">
           <div>
-            <label>Alter</label>
+            <label for="alter">Alter</label>
             <input type="text" id="alter" onchange="save()">
           </div>
           <div>
-            <label>Glaube/Gottheit</label>
+            <label for="glaube">Glaube/Gottheit</label>
             <input type="text" id="glaube" onchange="save()">
           </div>
           <div>
-            <label>Größenkategorie</label>
+            <label for="größenkategorie">Größenkategorie</label>
             <input type="text" id="größenkategorie" onchange="save()">
           </div>
           <div>
-            <label>Körpergröße</label>
+            <label for="körpergröße">Körpergröße</label>
             <input type="text" id="körpergröße" onchange="save()">
           </div>
           <div>
-            <label>Gewicht</label>
+            <label for="gewicht">Gewicht</label>
             <input type="text" id="gewicht" onchange="save()">
           </div>
           <div>
-            <label>Geschlecht</label>
+            <label for="geschlecht">Geschlecht</label>
             <input type="text" id="geschlecht" onchange="save()">
           </div>
         </div>
         <div class="grid3" style="margin-top: 12px;">
           <div>
-            <label>Gesinnung</label>
+            <label for="gesinnung">Gesinnung</label>
             <input type="text" id="gesinnung" onchange="save()">
           </div>
           <div>
-            <label>Augenfarbe</label>
+            <label for="augenfarbe">Augenfarbe</label>
             <input type="text" id="augenfarbe" onchange="save()">
           </div>
           <div>
-            <label>Haarfarbe</label>
+            <label for="haarfarbe">Haarfarbe</label>
             <input type="text" id="haarfarbe" onchange="save()">
           </div>
         </div>
@@ -384,32 +416,32 @@
       <div class="grid2">
         <div class="box textarea-field">
           <div class="field-header">
-            <label>Aussehen</label>
+            <span class="field-label" id="lbl-aussehen">Aussehen</span>
             <div class="field-actions">
-              <button type="button" class="mini-button" onclick="openTextEditor('aussehen', 'Aussehen')">✎ Texteditor</button>
-              <button type="button" class="mini-button" onclick="document.getElementById('aussehenBildFile').click()">Bild importieren</button>
-              <button type="button" class="mini-button" id="aussehenBildRemove" onclick="clearAussehenBild()" disabled>Bild entfernen</button>
+              <button type="button" class="mini-button" onclick="openTextEditor('aussehen', 'Aussehen')">Bearbeiten</button>
+              <button type="button" class="mini-button" onclick="document.getElementById('aussehenBildFile').click()">Bild wählen</button>
+              <button type="button" class="mini-button" id="aussehenBildRemove" onclick="clearAussehenBild()" disabled>Entfernen</button>
             </div>
           </div>
-          <div id="aussehen" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('aussehen', 'Aussehen')" style="min-height: 120px;"></div>
+          <div id="aussehen" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-aussehen" data-placeholder="Statur, Kleidung, besondere Merkmale …" contenteditable="true" oninput="save()" ondblclick="openTextEditor('aussehen', 'Aussehen')" style="min-height: 120px;"></div>
           <div id="aussehenBildPreview" class="image-preview">
-            <span>Kein Bild</span>
+            <span>Noch kein Bild</span>
           </div>
           <input id="aussehenBildFile" type="file" accept="image/*" onchange="importAussehenBild(event)" style="display: none;">
           <input id="aussehenBild" type="hidden">
         </div>
         <div class="box textarea-field">
           <div class="field-header">
-            <label>Karte</label>
+            <span class="field-label" id="lbl-hintergrundgeschichte">Hintergrundgeschichte &amp; Karte</span>
             <div class="field-actions">
-              <button type="button" class="mini-button" onclick="openTextEditor('hintergrundgeschichte', 'Hintergrundgeschichte')">✎ Texteditor</button>
-              <button type="button" class="mini-button" onclick="document.getElementById('karteBildFile').click()">Bild importieren</button>
-              <button type="button" class="mini-button" id="karteBildRemove" onclick="clearKarteBild()" disabled>Bild entfernen</button>
+              <button type="button" class="mini-button" onclick="openTextEditor('hintergrundgeschichte', 'Hintergrundgeschichte')">Bearbeiten</button>
+              <button type="button" class="mini-button" onclick="document.getElementById('karteBildFile').click()">Bild wählen</button>
+              <button type="button" class="mini-button" id="karteBildRemove" onclick="clearKarteBild()" disabled>Entfernen</button>
             </div>
           </div>
-          <div id="hintergrundgeschichte" class="rich-field" contenteditable="true" oninput="save()" ondblclick="openTextEditor('hintergrundgeschichte', 'Hintergrundgeschichte')" style="min-height: 120px;"></div>
+          <div id="hintergrundgeschichte" class="rich-field" role="textbox" aria-multiline="true" aria-labelledby="lbl-hintergrundgeschichte" data-placeholder="Was geschah vor dem Abenteuer?" contenteditable="true" oninput="save()" ondblclick="openTextEditor('hintergrundgeschichte', 'Hintergrundgeschichte')" style="min-height: 120px;"></div>
           <div id="karteBildPreview" class="image-preview">
-            <span>Keine Karte</span>
+            <span>Noch keine Karte</span>
           </div>
           <input id="karteBildFile" type="file" accept="image/*" onchange="importKarteBild(event)" style="display: none;">
           <input id="karteBild" type="hidden">
@@ -422,51 +454,51 @@
       <div class="box">
         <div class="grid4">
           <div>
-            <label>Zauberwirkende Klasse</label>
+            <label for="zaubklasse">Zauberwirkende Klasse</label>
             <input type="text" id="zaubklasse" onchange="save()">
           </div>
           <div>
-            <label>Attribut</label>
+            <label for="zaubattr">Attribut</label>
             <input type="text" id="zaubattr" onchange="save(); updateCalcs()">
           </div>
           <div>
-            <label>Zauber-SG</label>
+            <label for="zaubsg">Zauber-SG (eigener Wert)</label>
             <input type="number" id="zaubsg" value="0" onchange="save()">
           </div>
           <div class="display-value">
-            <input type="text" id="auto-zaubsg" disabled value="8">
-            <div class="display-value-label">Auto-SG</div>
+            <input type="text" id="auto-zaubsg" aria-label="Zauber-SG berechnet" disabled value="8">
+            <div class="display-value-label">Zauber-SG berechnet</div>
           </div>
         </div>
       </div>
 
       <div class="spell-grid">
         <div class="box">
-          <label style="margin-bottom: 8px; font-size: 11px;">ZAUBERTRICKS (0)</label>
+          <h2 class="spell-title">Zaubertricks <span class="spell-count"></span></h2>
           <div id="zaubertricks-list"></div>
         </div>
         <div class="box">
-          <label style="margin-bottom: 8px; font-size: 11px;">STUFE 1</label>
+          <h2 class="spell-title">Stufe 1 <span class="spell-count"></span></h2>
           <div id="zauber1-list"></div>
         </div>
         <div class="box">
-          <label style="margin-bottom: 8px; font-size: 11px;">STUFE 2</label>
+          <h2 class="spell-title">Stufe 2 <span class="spell-count"></span></h2>
           <div id="zauber2-list"></div>
         </div>
         <div class="box">
-          <label style="margin-bottom: 8px; font-size: 11px;">STUFE 3</label>
+          <h2 class="spell-title">Stufe 3 <span class="spell-count"></span></h2>
           <div id="zauber3-list"></div>
         </div>
         <div class="box">
-          <label style="margin-bottom: 8px; font-size: 11px;">STUFE 4</label>
+          <h2 class="spell-title">Stufe 4 <span class="spell-count"></span></h2>
           <div id="zauber4-list"></div>
         </div>
         <div class="box">
-          <label style="margin-bottom: 8px; font-size: 11px;">STUFE 5</label>
+          <h2 class="spell-title">Stufe 5 <span class="spell-count"></span></h2>
           <div id="zauber5-list"></div>
         </div>
-        <div class="box" style="grid-column: 1 / -1;">
-          <label style="margin-bottom: 8px; font-size: 11px;">STUFE 6</label>
+        <div class="box">
+          <h2 class="spell-title">Stufe 6 <span class="spell-count"></span></h2>
           <div id="zauber6-list"></div>
         </div>
       </div>
@@ -475,38 +507,39 @@
     <!-- SEITE 4 -->
     <div class="page" id="page4">
       <div class="box">
-        <label style="margin-bottom: 12px;">Inventar</label>
-        <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
-          <tr style="border-bottom: 1px solid var(--accent);">
-            <th style="text-align: left; padding: 4px; font-family: 'Cinzel', serif; font-size: 10px;">Gegenstand</th>
-            <th style="text-align: center; padding: 4px; font-family: 'Cinzel', serif; font-size: 10px;">Anz.</th>
-            <th style="text-align: center; padding: 4px; font-family: 'Cinzel', serif; font-size: 10px;">Gew. (kg)</th>
-          </tr>
+        <div class="field-header">
+          <h2 class="box-title">Inventar</h2>
+          <span class="load-info" id="loadInfo"></span>
+        </div>
+        <table class="inv-table">
+          <thead>
+            <tr><th scope="col">Gegenstand</th><th scope="col" class="inv-num">Anzahl</th><th scope="col" class="inv-num">kg / Stück</th></tr>
+          </thead>
           <tbody id="inventar-list"></tbody>
         </table>
 
-        <div class="divider" style="margin-top: 0;">
+        <div class="divider">
           <div class="divider-line"></div>
           <div class="divider-title">Währung</div>
           <div class="divider-line"></div>
         </div>
 
         <div class="grid4">
-          <div style="text-align: center;">
-            <label>PM</label>
-            <input type="number" id="währung-pp" min="0" value="0" onchange="save()" style="text-align: center;">
+          <div class="coin">
+            <label for="währung-pp">Platin (PM)</label>
+            <input type="number" id="währung-pp" min="0" value="0" onchange="save()">
           </div>
-          <div style="text-align: center;">
-            <label>GM</label>
-            <input type="number" id="währung-gm" min="0" value="0" onchange="save()" style="text-align: center;">
+          <div class="coin">
+            <label for="währung-gm">Gold (GM)</label>
+            <input type="number" id="währung-gm" min="0" value="0" onchange="save()">
           </div>
-          <div style="text-align: center;">
-            <label>SM</label>
-            <input type="number" id="währung-sm" min="0" value="0" onchange="save()" style="text-align: center;">
+          <div class="coin">
+            <label for="währung-sm">Silber (SM)</label>
+            <input type="number" id="währung-sm" min="0" value="0" onchange="save()">
           </div>
-          <div style="text-align: center;">
-            <label>KM</label>
-            <input type="number" id="währung-km" min="0" value="0" onchange="save()" style="text-align: center;">
+          <div class="coin">
+            <label for="währung-km">Kupfer (KM)</label>
+            <input type="number" id="währung-km" min="0" value="0" onchange="save()">
           </div>
         </div>
       </div>
@@ -514,19 +547,19 @@
 
     <!-- DM-DASHBOARD: Reiter statt Endlos-Scroll, nur ein Werkzeug zur Zeit sichtbar -->
     <div class="page" id="pageDM">
-      <div class="dm-tabs" id="dmTabs">
-        <button type="button" class="dm-tab active" data-dmtab="dmDice">🎲 Würfel</button>
-        <button type="button" class="dm-tab" data-dmtab="dmCreator">✨ Creator</button>
-        <button type="button" class="dm-tab" data-dmtab="dmCreatures">🐉 Bestiarium</button>
-        <button type="button" class="dm-tab" data-dmtab="dmItems">🗡️ Arsenal</button>
-        <button type="button" class="dm-tab" data-dmtab="dmFight">⚖️ Kampf</button>
-        <button type="button" class="dm-tab" data-dmtab="dmWiki">📖 Wiki</button>
+      <div class="dm-tabs" id="dmTabs" role="tablist" aria-label="DM-Werkzeuge">
+        <button type="button" role="tab" id="tab-dmDice" aria-controls="dmDice" class="dm-tab active" data-dmtab="dmDice"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="m12 7 5 8.5H7z"/></svg>Würfel</button>
+        <button type="button" role="tab" id="tab-dmCreator" aria-controls="dmCreator" class="dm-tab" data-dmtab="dmCreator"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 12-5M19 14v6M16 17h6"/></svg>Assistent</button>
+        <button type="button" role="tab" id="tab-dmCreatures" aria-controls="dmCreatures" class="dm-tab" data-dmtab="dmCreatures"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21c-4 0-6-2-6-4.500 0-3 3-5.500 6-5.500s6 2.500 6 5.500c0 2.500-2 4.500-6 4.500zM5 11.500v-2M9.500 7V4.500M14.500 7V4.500M19 11.500v-2"/></svg>Bestiarium</button>
+        <button type="button" role="tab" id="tab-dmItems" aria-controls="dmItems" class="dm-tab" data-dmtab="dmItems"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14.500 17.500 3 6V3h3l11.500 11.500M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>Arsenal</button>
+        <button type="button" role="tab" id="tab-dmFight" aria-controls="dmFight" class="dm-tab" data-dmtab="dmFight"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M7 21h10M4 7h16M6.500 7 4 14h5zM17.500 7 15 14h5z"/></svg>Kampf</button>
+        <button type="button" role="tab" id="tab-dmWiki" aria-controls="dmWiki" class="dm-tab" data-dmtab="dmWiki"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>Regeln</button>
       </div>
 
       <!-- WÜRFEL -->
-      <div class="dm-panel active" id="dmDice">
+      <div class="dm-panel active" id="dmDice" role="tabpanel" aria-labelledby="tab-dmDice">
         <div class="box">
-          <div class="field-header"><label>🎲 3D Würfelbecher</label><span class="dm-badge">DUNGEON MASTER</span></div>
+          <div class="field-header"><h2 class="box-title">Würfel</h2></div>
           <div class="dice-select" id="diceSelect"></div>
           <div class="dice-layout">
             <div class="dice-main">
@@ -536,62 +569,62 @@
                   <div class="dice-scene"><div class="dice-cube" id="diceCube"></div></div>
                 </div>
                 <div class="dice-readout">
-                  <div class="dice-result-big" id="diceResult">20</div>
+                  <div class="dice-result-big" id="diceResult" aria-live="polite">–</div>
                   <div class="dice-result-label" id="diceLabel">W20</div>
                 </div>
               </div>
             </div>
             <div class="dice-log-col">
-              <div class="dm-subhead"><label>Wurf-Verlauf</label><button type="button" class="mini-button" onclick="clearDiceLog()">Leeren</button></div>
+              <div class="dm-subhead"><span class="field-label">Wurf-Verlauf</span><button type="button" class="mini-button" onclick="clearDiceLog()">Leeren</button></div>
               <div class="dice-log" id="diceLog"><div class="dm-empty">Noch keine Würfe.</div></div>
             </div>
           </div>
           <div class="dm-toolbar">
-            <div class="dm-field dm-field-sm"><label>Modifier</label><input type="number" id="diceMod" value="0"></div>
-            <div class="dm-field dm-field-sm"><label>Anzahl</label><input type="number" id="diceCount" value="1" min="1" max="20"></div>
+            <div class="dm-field dm-field-sm"><label for="diceMod">Modifikator</label><input type="number" id="diceMod" value="0"></div>
+            <div class="dm-field dm-field-sm"><label for="diceCount">Anzahl</label><input type="number" id="diceCount" value="1" min="1" max="20"></div>
             <span class="dm-spacer"></span>
-            <button type="button" onclick="rollDice3D()">🎲 Würfeln</button>
-            <button type="button" class="inactive" onclick="rollAdvantage(true)">✅ Vorteil</button>
-            <button type="button" class="inactive" onclick="rollAdvantage(false)">❌ Nachteil</button>
+            <button type="button" onclick="rollDice3D()">Würfeln</button>
+            <button type="button" class="inactive" onclick="rollAdvantage(true)">Vorteil</button>
+            <button type="button" class="inactive" onclick="rollAdvantage(false)">Nachteil</button>
           </div>
         </div>
       </div>
 
       <!-- CREATOR -->
-      <div class="dm-panel" id="dmCreator">
+      <div class="dm-panel" id="dmCreator" role="tabpanel" aria-labelledby="tab-dmCreator">
         <div class="box">
-          <div class="field-header"><label>✨ Character Creator</label><span class="dm-badge">SCHRITT FÜR SCHRITT</span></div>
+          <div class="field-header"><h2 class="box-title">Charakter-Assistent</h2></div>
           <div class="creator-steps" id="creatorSteps"></div>
           <div id="creatorBody"></div>
           <div class="dm-toolbar">
             <button type="button" class="inactive" id="creatorPrevBtn" onclick="creatorPrev()">← Zurück</button>
             <button type="button" id="creatorNextBtn" onclick="creatorNext()">Weiter →</button>
             <span class="dm-spacer"></span>
-            <button type="button" class="inactive" onclick="creatorRandom()">🎲 Zufällig</button>
-            <button type="button" onclick="creatorApply()">📜 Auf Bogen übernehmen</button>
+            <button type="button" class="inactive" onclick="creatorRandom()">Zufällig</button>
+            <button type="button" onclick="creatorApply()">Auf Bogen übernehmen</button>
           </div>
-          <div class="checkbox-field"><input type="checkbox" id="creatorNewSlot"><span>Als neuen Charakter anlegen (sonst wird der aktuelle überschrieben)</span></div>
+          <label class="checkbox-field"><input type="checkbox" id="creatorNewSlot"><span>Als neuen Charakter anlegen</span></label>
         </div>
       </div>
 
       <!-- BESTIARIUM -->
-      <div class="dm-panel" id="dmCreatures">
+      <div class="dm-panel" id="dmCreatures" role="tabpanel" aria-labelledby="tab-dmCreatures">
         <div class="box">
-          <div class="field-header"><label>🐉 Bestiarium &amp; Health Tracker</label><span class="dm-badge">KREATUREN</span></div>
+          <div class="field-header"><h2 class="box-title">Bestiarium</h2></div>
           <div class="dm-toolbar">
             <input type="search" class="dm-search" id="creatureSearch" placeholder="Kreatur suchen (Goblin, Drache, Skelett …)" oninput="renderCreatures()" aria-label="Kreatur suchen">
             <span class="dm-count" id="creatureCount"></span>
             <span class="dm-spacer"></span>
-            <button type="button" class="mini-button" onclick="resetAllHp()">↺ Alle TP zurücksetzen</button>
+            <button type="button" class="mini-button" onclick="resetAllHp()">Alle TP zurücksetzen</button>
           </div>
           <div class="dm-cards" id="creatureList"></div>
         </div>
       </div>
 
       <!-- ARSENAL -->
-      <div class="dm-panel" id="dmItems">
+      <div class="dm-panel" id="dmItems" role="tabpanel" aria-labelledby="tab-dmItems">
         <div class="box">
-          <div class="field-header"><label>🗡️ Arsenal &amp; Schätze</label><span class="dm-badge">GEGENSTÄNDE</span></div>
+          <div class="field-header"><h2 class="box-title">Arsenal &amp; Schätze</h2></div>
           <div class="dm-toolbar">
             <input type="search" class="dm-search" id="itemSearch" placeholder="Gegenstand suchen (Langschwert, Trank, Ring …)" oninput="renderItems()" aria-label="Gegenstand suchen">
             <span class="dm-count" id="itemCount"></span>
@@ -601,44 +634,44 @@
       </div>
 
       <!-- KAMPFPLANER -->
-      <div class="dm-panel" id="dmFight">
+      <div class="dm-panel" id="dmFight" role="tabpanel" aria-labelledby="tab-dmFight">
         <div class="box">
-          <div class="field-header"><label>⚖️ Kampfplaner</label><span class="dm-badge">BEGEGNUNG</span></div>
+          <div class="field-header"><h2 class="box-title">Kampfplaner</h2></div>
           <div class="dm-grid">
             <div class="dm-subbox">
-              <div class="dm-subhead"><label>🛡️ Gruppe</label><button type="button" class="mini-button" onclick="loadPartyFromSlots()">↻ Aus Slots laden</button></div>
+              <div class="dm-subhead"><span class="field-label">Gruppe</span><button type="button" class="mini-button" onclick="loadPartyFromSlots()">Neu laden</button></div>
               <div id="partyList"></div>
             </div>
             <div class="dm-subbox">
-              <div class="dm-subhead"><label>👹 Gegner</label><button type="button" class="mini-button" onclick="addEncounterRow()">+ Zeile</button></div>
+              <div class="dm-subhead"><span class="field-label">Gegner</span><button type="button" class="mini-button" onclick="addEncounterRow()">Gegner hinzufügen</button></div>
               <div id="encounterList"></div>
-              <p class="dm-hint">Monster einzeln aus dem Bestiarium über <b>⚖️ Kampf</b> hinzufügen.</p>
+              <p class="dm-hint">Monster einzeln aus dem Bestiarium über <b>Zum Kampf</b> hinzufügen.</p>
             </div>
           </div>
         </div>
         <div class="box">
-          <div class="field-header"><label>📊 Kampf-Analyse</label><button type="button" onclick="analyzeEncounter()">Analyse starten</button></div>
-          <div class="dm-result" id="encounterResult">Gruppe laden, Gegner wählen, dann Analyse starten.</div>
+          <div class="field-header"><h2 class="box-title">Schwierigkeit</h2><button type="button" onclick="analyzeEncounter()">Kampf auswerten</button></div>
+          <div class="dm-result" id="encounterResult">Gruppe laden, Gegner wählen, dann den Kampf auswerten.</div>
           <div class="encounter-verdict" id="encounterVerdict" style="display:none;"></div>
         </div>
       </div>
 
       <!-- WIKI -->
-      <div class="dm-panel" id="dmWiki">
+      <div class="dm-panel" id="dmWiki" role="tabpanel" aria-labelledby="tab-dmWiki">
         <div class="box">
-          <div class="field-header"><label>📖 Wiki von Aventuria</label><span class="dm-badge">WISSEN</span></div>
+          <div class="field-header"><h2 class="box-title">Regeln &amp; Wissen</h2></div>
           <div class="dm-toolbar">
             <input type="search" class="dm-search" id="wikiSearch" placeholder="Suchen: Goblin, Langschwert, Betäubt, Stärke …" oninput="renderWikiList()" aria-label="Wiki durchsuchen">
             <span class="dm-count" id="wikiCount"></span>
             <span class="dm-spacer"></span>
-            <button type="button" class="inactive" onclick="location.href='wiki.html'">📖 Bild-Wiki öffnen</button>
+            <button type="button" class="inactive" onclick="location.href='wiki.html'">Nachschlagewerk mit Bildern</button>
           </div>
           <div class="dm-grid">
             <div class="dm-col">
-              <label>Artikel</label>
+              <span class="field-label">Artikel</span>
               <div class="dm-list" id="wikiList"></div>
             </div>
-            <div class="wiki-article dm-article-pane" id="wikiArticle"><h2>Willkommen</h2><p>Wähle links einen Artikel. Alle <span class="wiki-link" onclick="openWiki('goblin')">Kreaturen</span>, <span class="wiki-link" onclick="openWiki('langschwert')">Gegenstände</span> und Regeln haben Popups.</p></div>
+            <div class="wiki-article dm-article-pane" id="wikiArticle"><h2>Willkommen</h2><p>Wähle einen Artikel aus der Liste. Alle <button type="button" class="wiki-link" onclick="openWiki('goblin')">Kreaturen</button>, <button type="button" class="wiki-link" onclick="openWiki('langschwert')">Gegenstände</button> und Regeln sind miteinander verknüpft.</p></div>
           </div>
         </div>
       </div>
@@ -649,7 +682,7 @@
         <div class="admin-head">
           <div>
             <h2 class="admin-title">Admin-Dashboard</h2>
-            <div class="admin-sub">App-Statistiken & Stand: <span id="adminGeneratedAt">-</span></div>
+            <div class="admin-sub">App-Statistiken, Stand: <span id="adminGeneratedAt">-</span></div>
           </div>
           <button type="button" class="inactive" onclick="loadAdminStats()">Aktualisieren</button>
         </div>
@@ -662,8 +695,9 @@
     </main>
   </div>
 
-  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
-  <script src="https://unpkg.com/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
+  <script src="vendor/pdf-lib.min.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="js/feedback.js"></script>
   <script src="js/data.js"></script>
   <script src="js/supabase-config.js"></script>
   <script src="js/sheet.js"></script>
@@ -675,16 +709,16 @@
   <script src="js/admin.js"></script>
   <script src="js/ui.js"></script>
   <div id="editorOverlay" class="editor-overlay" onclick="if (event.target === this) closeTextEditor()">
-    <div class="editor-modal">
+    <div class="editor-modal" role="dialog" aria-modal="true" aria-labelledby="editorTargetTitle">
       <div class="editor-header">
         <div class="editor-header-title">
-          ⚔ TEXTEDITOR: <span id="editorTargetTitle">NOTIZEN</span> ⚔
+          <span id="editorTargetTitle">Notizen</span>
         </div>
-        <button type="button" class="mini-button" onclick="closeTextEditor()" style="font-size: 14px; padding: 2px 8px; line-height: 1;">✕</button>
+        <button type="button" class="mini-button" onclick="closeTextEditor()" aria-label="Schließen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>
 
       <div class="editor-toolbar">
-        <select class="editor-select" onchange="applyEditorFormat(this.value); this.selectedIndex = 0;">
+        <select class="editor-select" aria-label="Schriftgröße und Stil" onchange="applyEditorFormat(this.value); this.selectedIndex = 0;">
           <option value="" disabled selected>Schriftgröße / Stil</option>
           <option value="p">Normal (Fließtext)</option>
           <option value="h1">Große Überschrift (H1)</option>
@@ -707,49 +741,50 @@
 
         <span class="editor-sep"></span>
 
-        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('justifyLeft', false, null)" title="Linksbündig">⫷</button>
-        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('justifyCenter', false, null)" title="Zentriert">≡</button>
-        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('justifyRight', false, null)" title="Rechtsbündig">⫸</button>
+        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('justifyLeft', false, null)" title="Linksbündig" aria-label="Linksbündig"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></button>
+        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('justifyCenter', false, null)" title="Zentriert" aria-label="Zentriert"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M6 18h12"/></svg></button>
+        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('justifyRight', false, null)" title="Rechtsbündig" aria-label="Rechtsbündig"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M10 12h10M7 18h13"/></svg></button>
 
         <span class="editor-sep"></span>
 
         <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('insertHorizontalRule', false, null)" title="Trennlinie">— Linie</button>
-        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('removeFormat', false, null)" title="Formatierung entfernen">⌫ Reset</button>
+        <button type="button" class="mini-button" onmousedown="event.preventDefault()" onclick="document.execCommand('removeFormat', false, null)" title="Formatierung entfernen">Format entfernen</button>
       </div>
 
-      <div id="editorContent" class="editor-body" contenteditable="true" spellcheck="false"></div>
+      <div id="editorContent" class="editor-body" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="editorTargetTitle" data-autofocus></div>
 
       <div class="editor-footer">
-        <button type="button" class="inactive" onclick="closeTextEditor()">✖ Abbrechen</button>
-        <button type="button" onclick="saveTextEditor()">💾 Übernehmen</button>
+        <button type="button" class="inactive" onclick="closeTextEditor()">Abbrechen</button>
+        <button type="button" onclick="saveTextEditor()">Übernehmen</button>
       </div>
     </div>
   </div>
   <div id="authOverlay" class="editor-overlay" onclick="if (event.target === this) closeAuthModal()">
-    <div class="editor-modal auth-modal">
+    <div class="editor-modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <div class="editor-header">
         <div class="editor-header-title">
-          ⚔ KONTO: <span id="authTitle">ANMELDEN / REGISTRIEREN</span>
+          <span id="authTitle">Dein Konto</span>
         </div>
-        <button type="button" class="mini-button" onclick="closeAuthModal()" style="font-size: 14px; padding: 2px 8px; line-height: 1;">✕</button>
+        <button type="button" class="mini-button" onclick="closeAuthModal()" aria-label="Schließen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>
-      <div class="auth-body">
-        <label>E-Mail</label>
-        <input type="email" id="authEmail" autocomplete="email" placeholder="du@beispiel.de">
-        <label>Passwort (min. 6 Zeichen)</label>
+      <form class="auth-body" onsubmit="event.preventDefault(); dndAuthSubmit()" novalidate>
+        <label for="authEmail" class="auth-login">E-Mail</label>
+        <input class="auth-login" type="email" id="authEmail" autocomplete="email" placeholder="du@beispiel.de">
+        <label for="authPassword" id="authPasswordLabel">Passwort (mindestens 6 Zeichen)</label>
         <input type="password" id="authPassword" autocomplete="current-password" placeholder="••••••">
-        <div id="authError" class="auth-error" style="display: none;"></div>
+        <div id="authError" class="auth-error" role="alert" style="display: none;"></div>
         <div class="auth-actions">
-          <button type="button" onclick="dndSignIn()">🔑 Anmelden</button>
-          <button type="button" class="inactive" onclick="dndSignUp()">➕ Account erstellen</button>
+          <button type="submit" id="authSubmit">Anmelden</button>
+          <button type="button" class="inactive auth-login" onclick="dndSignUp()">Konto erstellen</button>
         </div>
-        <p class="auth-hint">Dein login speichert die Charakter-Slots in der Cloud – auf allen Geräten verfügbar. Ohne Anmeldung funktioniert alles wie gewohnt nur auf diesem Gerät.</p>
-      </div>
+        <button type="button" class="link-button auth-login" onclick="dndResetPassword()">Passwort vergessen?</button>
+        <p class="auth-hint auth-login">Mit einem Konto werden deine Charaktere in der Cloud gespeichert und sind auf allen Geräten verfügbar. Ohne Anmeldung funktioniert alles wie gewohnt nur auf diesem Gerät.</p>
+      </form>
     </div>
   </div>
   <div id="wikiOverlay" class="wiki-popup-overlay" onclick="if(event.target===this)closeWiki()">
-    <div class="wiki-popup">
-      <div class="field-header"><label id="wikiPopupTitle">WIKI</label><button type="button" class="mini-button" onclick="closeWiki()">✕</button></div>
+    <div class="wiki-popup" role="dialog" aria-modal="true" aria-labelledby="wikiPopupTitle">
+      <div class="field-header"><span class="field-label" id="wikiPopupTitle">Regeln</span><button type="button" class="mini-button" onclick="closeWiki()" aria-label="Schließen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
       <div class="wiki-article" id="wikiPopupBody"></div>
     </div>
   </div>

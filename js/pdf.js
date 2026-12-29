@@ -11,6 +11,35 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      uiToast('Sicherung als JSON gespeichert.');
+    }
+
+    /* Gemeinsamer Import für PDF und JSON. Fragt nach, bevor etwas ersetzt wird. */
+    async function importCharacter(data) {
+      const known = data && typeof data === 'object' && !Array.isArray(data)
+        && ['charaktername', 'klasse', 'stufe', 'stärke', 'skillProfs'].some(key => key in data);
+      if (!known) throw new Error('Diese Datei enthält keinen Charakter aus dieser App.');
+      const name = String(data.charaktername || '').trim() || 'Unbenannter Held';
+      let target = 'replace';
+      if (!isBlankCharacter()) {
+        const current = document.getElementById('charaktername').value.trim() || 'Unbenannter Held';
+        target = await uiDialog({
+          title: `„${name}“ importieren`,
+          text: `Möchtest du einen neuen Charakter anlegen oder „${current}“ ersetzen? Beim Ersetzen gehen die bisherigen Werte verloren.`,
+          actions: [
+            { label: 'Abbrechen', value: null, kind: 'inactive' },
+            { label: `„${current}“ ersetzen`, value: 'replace', kind: 'inactive' },
+            { label: 'Als neuen Charakter', value: 'new', focus: true },
+          ],
+        });
+      }
+      if (!target) return;
+      if (target === 'new' && !newSlot()) return;
+      resetForm();
+      applyData(data);
+      updateCalcs();
+      showPage(1);
+      uiToast(`„${name}“ wurde importiert.`);
     }
 
     function toBase64Utf8(text) {
@@ -515,10 +544,15 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+        uiToast('PDF erstellt. Du kannst es später auch wieder importieren.');
       } catch (err) {
         console.error(err);
-        alert('PDF-Export fehlgeschlagen: ' + err.message);
+        uiToast('Das PDF konnte nicht erstellt werden. Prüfe deine Internetverbindung oder sichere den Charakter als JSON.', 'error');
       }
+    }
+
+    function importErrorText(err) {
+      return err instanceof SyntaxError ? 'Die Datei ist beschädigt oder hat das falsche Format.' : err.message;
     }
 
     async function importPDF(event) {
@@ -527,14 +561,10 @@
       try {
         const buffer = await file.arrayBuffer();
         const json = extractJsonFromPdf(buffer);
-        if (!json) throw new Error('Keine eingebetteten JSON-Daten gefunden.');
-        const data = JSON.parse(json);
-        if (hasActiveCharacter() && !window.confirm('Ein gespeicherter Charakter existiert bereits und wird überschrieben. Fortfahren?')) return;
-        applyData(data);
-        updateCalcs();
-        alert('✓ PDF erfolgreich importiert!');
+        if (!json) throw new Error('Dieses PDF stammt nicht aus dieser App und enthält keine Charakterdaten.');
+        await importCharacter(JSON.parse(json));
       } catch (err) {
-        alert('✗ Fehler: ' + err.message);
+        uiToast(importErrorText(err), 'error');
       } finally {
         event.target.value = '';
       }
@@ -544,17 +574,14 @@
       const file = event.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         try {
-          const data = JSON.parse(e.target.result);
-          if (hasActiveCharacter() && !window.confirm('Ein gespeicherter Charakter existiert bereits und wird überschrieben. Fortfahren?')) return;
-          applyData(data);
-          updateCalcs();
-          alert('✓ Charakter erfolgreich importiert!');
+          await importCharacter(JSON.parse(e.target.result));
         } catch (err) {
-          alert('✗ Fehler: ' + err.message);
+          uiToast(importErrorText(err), 'error');
         }
       };
+      reader.onerror = () => uiToast('Die Datei konnte nicht gelesen werden.', 'error');
       reader.readAsText(file);
       event.target.value = '';
     }

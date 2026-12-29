@@ -8,7 +8,7 @@
       const overlay = document.getElementById('editorOverlay');
       const titleSpan = document.getElementById('editorTargetTitle');
       const editorContent = document.getElementById('editorContent');
-      if (titleSpan) titleSpan.textContent = (title || targetId).toUpperCase();
+      if (titleSpan) titleSpan.textContent = title || targetId;
       if (editorContent) {
         editorContent.innerHTML = typeof sanitizeRichHtml === 'function' ? sanitizeRichHtml(targetEl.innerHTML) : targetEl.innerHTML;
       }
@@ -47,9 +47,7 @@
     document.addEventListener('keydown', (e) => {
       const overlay = document.getElementById('editorOverlay');
       if (!overlay || !overlay.classList.contains('active')) return;
-      if (e.key === 'Escape') {
-        closeTextEditor();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         saveTextEditor();
       }

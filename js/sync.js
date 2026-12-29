@@ -48,14 +48,27 @@
     const el = document.getElementById('authStatus');
     if (!el) return;
     if (user) {
-      el.innerHTML = '<span class="auth-user">✉ ' + escapeHtml(user.email || '') + '</span>' +
+      el.innerHTML = '<span class="auth-user">' + escapeHtml(user.email || '') + '</span>' +
         '<button type="button" class="inactive" onclick="dndSignOut()">Abmelden</button>';
     } else {
-      el.innerHTML = '<button type="button" onclick="openAuthModal()">🔐 Anmelden / Registrieren</button>';
+      el.innerHTML = '<button type="button" onclick="openAuthModal()">Anmelden</button>';
     }
   }
 
-  window.openAuthModal = function () {
+  /* 'login' oder 'recovery' (neues Passwort nach Klick auf den Link in der E-Mail). */
+  let authMode = 'login';
+  function setAuthMode(mode) {
+    authMode = mode;
+    const recovery = mode === 'recovery';
+    document.getElementById('authOverlay').dataset.mode = mode;
+    document.getElementById('authTitle').textContent = recovery ? 'Neues Passwort festlegen' : 'Dein Konto';
+    document.getElementById('authPasswordLabel').textContent = (recovery ? 'Neues Passwort' : 'Passwort') + ' (mindestens 6 Zeichen)';
+    document.getElementById('authPassword').autocomplete = recovery ? 'new-password' : 'current-password';
+    document.getElementById('authSubmit').textContent = recovery ? 'Passwort speichern' : 'Anmelden';
+  }
+
+  window.openAuthModal = function (mode) {
+    setAuthMode(mode === 'recovery' ? 'recovery' : 'login');
     const o = document.getElementById('authOverlay');
     const e = document.getElementById('authEmail');
     const p = document.getElementById('authPassword');
@@ -64,7 +77,7 @@
     if (p) p.value = '';
     if (err) { err.textContent = ''; err.style.display = 'none'; }
     if (o) o.classList.add('active');
-    setTimeout(() => { if (e) e.focus(); }, 50);
+    setTimeout(() => { const first = authMode === 'recovery' ? p : e; if (first) first.focus(); }, 50);
   };
   window.closeAuthModal = function () {
     const o = document.getElementById('authOverlay');
@@ -78,6 +91,23 @@
     err.style.display = 'block';
   }
 
+  /* Supabase meldet Fehler auf Englisch – die häufigen Fälle übersetzen. */
+  function authErrorText(e) {
+    const msg = String((e && e.message) || '');
+    if (/invalid login credentials/i.test(msg)) return 'E-Mail oder Passwort ist falsch.';
+    if (/email not confirmed/i.test(msg)) return 'Bitte bestätige zuerst deine E-Mail-Adresse über den Link in der E-Mail.';
+    if (/already registered/i.test(msg)) return 'Für diese E-Mail gibt es schon ein Konto. Bitte melde dich an.';
+    if (/rate limit|too many/i.test(msg)) return 'Zu viele Versuche. Bitte warte einen Moment.';
+    if (/password/i.test(msg)) return 'Dieses Passwort ist zu schwach. Bitte wähle ein längeres.';
+    if (/invalid.*email|email.*invalid/i.test(msg)) return 'Diese E-Mail-Adresse ist ungültig.';
+    if (/fetch|network/i.test(msg)) return 'Keine Verbindung zum Server. Bitte prüfe deine Internetverbindung.';
+    return 'Das hat nicht geklappt. Bitte versuche es später noch einmal.';
+  }
+
+  function announceSync(state) {
+    document.dispatchEvent(new CustomEvent('dnd-sync', { detail: state }));
+  }
+
   async function doAuth(mode) {
     const email = ((document.getElementById('authEmail') || {}).value || '').trim();
     const pass = (document.getElementById('authPassword') || {}).value || '';
@@ -85,6 +115,8 @@
       showAuthError('Bitte gültige E-Mail und Passwort (mindestens 6 Zeichen).');
       return;
     }
+    const buttons = document.querySelectorAll('#authOverlay .auth-actions button');
+    buttons.forEach(b => { b.disabled = true; });
     try {
       if (mode === 'in') {
         const { error } = await client.auth.signInWithPassword({ email, password: pass });
@@ -92,15 +124,51 @@
       } else {
         const { error } = await client.auth.signUp({ email, password: pass });
         if (error) throw error;
-        window.alert('Registriert! Falls die E-Mail-Bestätigung aktiviert ist: Bitte erst bestätigen, dann anmelden.');
+        uiToast('Konto erstellt. Falls du eine E-Mail von uns bekommst, bestätige sie bitte vor dem Anmelden.', 'info', { sticky: true });
       }
       window.closeAuthModal();
     } catch (e) {
-      showAuthError(e.message || 'Anmeldung fehlgeschlagen.');
+      showAuthError(authErrorText(e));
+    } finally {
+      buttons.forEach(b => { b.disabled = false; });
     }
   }
   window.dndSignIn = function () { return doAuth('in'); };
   window.dndSignUp = function () { return doAuth('up'); };
+  window.dndAuthSubmit = function () { return authMode === 'recovery' ? saveNewPassword() : doAuth('in'); };
+
+  window.dndResetPassword = async function () {
+    const email = document.getElementById('authEmail').value.trim();
+    if (!email) {
+      showAuthError('Gib oben deine E-Mail-Adresse ein, dann schicken wir dir einen Link.');
+      document.getElementById('authEmail').focus();
+      return;
+    }
+    // In der Desktop-App ist die eigene Adresse von außen nicht erreichbar; dann gilt die Site-URL aus Supabase.
+    const isWeb = /^https?:$/.test(location.protocol) && location.hostname !== 'tauri.localhost';
+    try {
+      const { error } = await client.auth.resetPasswordForEmail(email, isWeb ? { redirectTo: location.origin + location.pathname } : undefined);
+      if (error) throw error;
+      window.closeAuthModal();
+      uiToast('Falls es ein Konto mit dieser E-Mail gibt, bekommst du gleich einen Link zum Zurücksetzen.', 'info', { sticky: true });
+    } catch (e) {
+      showAuthError(authErrorText(e));
+    }
+  };
+
+  async function saveNewPassword() {
+    const password = document.getElementById('authPassword').value;
+    if (password.length < 6) { showAuthError('Das Passwort braucht mindestens 6 Zeichen.'); return; }
+    try {
+      const { error } = await client.auth.updateUser({ password });
+      if (error) throw error;
+      window.closeAuthModal();
+      uiToast('Dein neues Passwort ist gespeichert.');
+    } catch (e) {
+      showAuthError(authErrorText(e));
+    }
+  }
+
   window.dndSignOut = async function () {
     try { await client.auth.signOut(); } catch (e) {}
     location.reload();
@@ -132,6 +200,8 @@
     if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
     if (!user) return;
     const ids = [...dirty].filter(isValidSlotId);
+    if (!ids.length && !dmDirty) return;
+    announceSync('syncing');
     dirty.clear();
     const failed = new Set();
     await Promise.all(ids.map(async (id) => {
@@ -161,6 +231,7 @@
     }));
     if (dmDirty) await pushDm();
     failed.forEach(x => dirty.add(x));
+    announceSync(failed.size || dmDirty ? 'pending' : 'synced');
   }
 
   function pruneEchoes() {
@@ -356,10 +427,13 @@
     if (user) return;
     user = u;
     updateAuthUI();
+    let pullFailed = false;
     try { await pullMerge(); } catch (e) {
       console.warn('Cloud-Sync (Pull) fehlgeschlagen:', (e && e.message) || e);
+      pullFailed = true;
     }
-    try { await flushPush(); } catch (e) {}
+    announceSync(pullFailed ? 'pending' : 'synced');
+    try { await flushPush(); } catch (e) { announceSync('pending'); }
     subscribeRealtime();
   }
   function stopSync() {
@@ -402,6 +476,8 @@
 
   /* ---- Bootstrap -------------------------------------------------------- */
   client.auth.onAuthStateChange((event, session) => {
+    // Kurz warten: Beim Laden über den E-Mail-Link steht das Fenster noch nicht im Dokument.
+    if (event === 'PASSWORD_RECOVERY') setTimeout(() => window.openAuthModal('recovery'), 300);
     if (user && event === 'SIGNED_IN') return;
     if (session && session.user) startSync(session.user);
     else if (event === 'SIGNED_OUT') stopSync();

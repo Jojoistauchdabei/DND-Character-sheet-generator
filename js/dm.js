@@ -6,7 +6,7 @@
     let diceHistory = [];
 
     const CREATURES = [
-      { id:'goblin', name:'Goblin', emoji:'👺', cr:'1/4', xp:50, hp:7, ac:15, speed:'9m', str:8, dex:14, con:10, desc:'Kleiner, gemeiner Humanoid. Liebt Hinterhalte, hasst Tageslicht.', trait:'Nimble Flucht: Kann sich als Bonusaktion verstecken.' },
+      { id:'goblin', name:'Goblin', emoji:'👺', cr:'1/4', xp:50, hp:7, ac:15, speed:'9m', str:8, dex:14, con:10, desc:'Kleiner, gemeiner Humanoid. Liebt Hinterhalte, hasst Tageslicht.', trait:'Flinke Flucht: Kann sich als Bonusaktion verstecken.' },
       { id:'ork', name:'Ork', emoji:'👹', cr:'1/2', xp:100, hp:15, ac:13, speed:'9m', str:16, dex:12, con:16, desc:'Brutaler Krieger mit Kriegsaxt. Kämpft bis zum Tod.', trait:'Aggressiv: Bonusaktion Bewegung auf Gegner zu.' },
       { id:'skelett', name:'Skelett', emoji:'💀', cr:'1/4', xp:50, hp:13, ac:13, speed:'9m', str:10, dex:14, con:15, desc:'Untoter Diener dunkler Magie. Immun gegen Gift.', trait:'Anfälligkeit für Wucht-Schaden.' },
       { id:'wolf', name:'Düsterwolf', emoji:'🐺', cr:'1', xp:200, hp:22, ac:14, speed:'15m', str:17, dex:15, con:15, desc:'Rudeljäger mit Rudeltaktik (Vorteil bei Verbündeten).', trait:'Umreißen: SG 13 Stärke oder liegend.' },
@@ -17,7 +17,7 @@
       { id:'beholder', name:'Betrachter', emoji:'👁️', cr:'13', xp:10000, hp:180, ac:18, speed:'schwebend 6m', str:10, dex:14, con:18, desc:'Zentralauge = Antimagie. 10 Augenstrahlen.', trait:'Augenstrahlen: Desintegration, Tod u.v.m.' },
       { id:'schleim', name:'Gallertwürfel', emoji:'🟩', cr:'2', xp:450, hp:84, ac:6, speed:'4,5m', str:14, dex:6, con:20, desc:'Unsichtbar in Gängen. Verschlingt alles.', trait:'Verschlingen + Betäubender Schlag.' },
       { id:'bandit', name:'Banditenhauptmann', emoji:'🥷', cr:'2', xp:450, hp:65, ac:15, speed:'9m', str:15, dex:16, con:14, desc:'Anführer mit Multiangriff & Parieren.', trait:'Parieren (+2 RK als Reaktion).' },
-      { id:'geist', name:'Gespenst', emoji:'👻', cr:'4', xp:1100, hp:45, ac:11, speed:'fliegend 15m', str:7, dex:13, con:10, desc:'Besessenheit + Horrifying Visage (Altern).', trait:'Ätherisch: Resistenz nicht-magisch.' },
+      { id:'geist', name:'Gespenst', emoji:'👻', cr:'4', xp:1100, hp:45, ac:11, speed:'fliegend 15m', str:7, dex:13, con:10, desc:'Besessenheit + Schreckensantlitz (Altern).', trait:'Ätherisch: Resistenz nicht-magisch.' },
     ];
     const ITEMS = [
       { id:'langschwert', name:'Langschwert +1', emoji:'🗡️', rarity:'Selten', type:'Waffe', desc:'+1 Angriff & Schaden. 1W8+1 (1W10+1 zweihändig) Hieb.', price:'500 GM' },
@@ -147,11 +147,15 @@
       let cur = hpOf(id, max);
       cur = Math.max(0, Math.min(max, cur + delta));
       dmHP[id]=cur; saveDmHP();
+      const call=document.activeElement && document.activeElement.getAttribute('onclick');
       renderCreatures();
+      if(call) { const again=[...document.querySelectorAll('#creatureList button')].find(b=>b.getAttribute('onclick')===call); if(again) again.focus(); }
     }
     function resetAllHp(){
+      const before=dmHP;
       dmHP={}; saveDmHP();
       renderCreatures();
+      uiToast('Alle Trefferpunkte sind wieder voll.','success',{action:'Rückgängig',onAction:()=>{ dmHP=before; saveDmHP(); renderCreatures(); }});
     }
 
     /* ---- Reiter ---- */
@@ -160,7 +164,7 @@
     function showDMTab(id, remember){
       if(DM_TABS.indexOf(id) < 0) id = 'dmDice';
       dmTab = id;
-      document.querySelectorAll('#pageDM .dm-tab').forEach(b => b.classList.toggle('active', b.dataset.dmtab === id));
+      document.querySelectorAll('#pageDM .dm-tab').forEach(b => { const on = b.dataset.dmtab === id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && b.parentElement.scrollWidth > b.parentElement.clientWidth) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });
       document.querySelectorAll('#pageDM .dm-panel').forEach(p => p.classList.toggle('active', p.id === id));
       if(id === 'dmDice') threeInitDice();
       if(remember !== false) { try { localStorage.setItem('dndDM_Tab', id); } catch(e){} }
@@ -168,6 +172,14 @@
     }
     function bindDMTabs(){
       document.querySelectorAll('#pageDM .dm-tab').forEach(b => { b.onclick = () => showDMTab(b.dataset.dmtab); });
+      document.getElementById('dmTabs').onkeydown = (e) => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = DM_TABS[(DM_TABS.indexOf(dmTab) + step + DM_TABS.length) % DM_TABS.length];
+        showDMTab(next);
+        document.querySelector(`#dmTabs [data-dmtab="${next}"]`).focus();
+      };
     }
 
     /* ---- 3D Würfel (korrekte Polyeder-Formen) ---- */
@@ -226,7 +238,7 @@
         document.getElementById('diceLabel').textContent='W'+sides+(count>1?` x${count}`:'');
         buildDiceCube(sides, rolls[0]);
         const modStr = mod!==0 ? (mod>0?` + ${mod}`:` - ${Math.abs(mod)}`) : '';
-        pushDiceLog(`🎲 ${count}W${sides} [${rolls.join(', ')}]${modStr} = ${total}`);
+        pushDiceLog(`${count}W${sides} [${rolls.join(', ')}]${modStr} = ${total}`);
       }, 450);
     }
     function rollAdvantage(isAdv){
@@ -241,7 +253,7 @@
         document.getElementById('diceResult').textContent=win;
         document.getElementById('diceLabel').textContent=isAdv?'Vorteil':'Nachteil';
         buildDiceCube(20, win);
-        pushDiceLog(`${isAdv?'✅ Vorteil':'❌ Nachteil'} [${a}, ${b}] = ${win}`);
+        pushDiceLog(`${isAdv?'Vorteil':'Nachteil'} [${a}, ${b}] = ${win}`);
       },450);
     }
     function clearDiceLog(){ const l=document.getElementById('diceLog'); if(l) l.innerHTML='<div class="dm-empty">Noch keine Würfe.</div>'; }
@@ -561,25 +573,25 @@
       {n:'Zwerg',b:'+2 KON',d:'Gift-Resistenz, Steinspürnase'},
       {n:'Halbling',b:'+2 GES',d:'Glück: 1en wiederholen'},
       {n:'Drachenkind',b:'+2 STR, +1 CHA',d:'Odemwaffe + Resistenz'},
-      {n:'Gnom',b:'+2 INT',d:'Gnome Schlauheit'},
+      {n:'Gnom',b:'+2 INT',d:'Gnomenschlauheit'},
       {n:'Halbork',b:'+2 STR, +1 KON',d:'Durchhalten bei 1 TP'},
       {n:'Tiefling',b:'+2 CHA, +1 INT',d:'Höllenresistenz, Thaumaturgie'},
     ];
     const CREATOR_KLASSE = [
-      {n:'Kämpfer',b:'W10 TP',d:'Kampfstil, Action Surge'},
+      {n:'Kämpfer',b:'W10 TP',d:'Kampfstil, Tatendrang'},
       {n:'Magier',b:'W6 TP',d:'Zauberbuch, Arkane Erholung'},
       {n:'Kleriker',b:'W8 TP',d:'Heilung, Göttliche Macht'},
-      {n:'Schurke',b:'W8 TP',d:'Sneak Attack, Expertise'},
-      {n:'Barbar',b:'W12 TP',d:'Rage, ungerüstete Verteidigung'},
+      {n:'Schurke',b:'W8 TP',d:'Hinterhältiger Angriff, Expertise'},
+      {n:'Barbar',b:'W12 TP',d:'Kampfrausch, ungerüstete Verteidigung'},
       {n:'Barde',b:'W8 TP',d:'Bardeninspiration, Vielkönner'},
-      {n:'Druide',b:'W8 TP',d:'Wild Shape, Naturmagie'},
-      {n:'Paladin',b:'W10 TP',d:'Smite, Aura, Heilung'},
+      {n:'Druide',b:'W8 TP',d:'Tiergestalt, Naturmagie'},
+      {n:'Paladin',b:'W10 TP',d:'Göttliches Niederstrecken, Aura, Heilung'},
       {n:'Waldläufer',b:'W10 TP',d:'Lieblingsfeind, Jäger'},
       {n:'Hexenmeister',b:'W8 TP',d:'Paktmagie, Anrufungen'},
       {n:'Mönch',b:'W8 TP',d:'Ki, Kampfkunst'},
       {n:'Zauberer',b:'W6 TP',d:'Metamagie, Herkunft'},
     ];
-    let creatorState = { step:0, volk:'Mensch', klasse:'Kämpfer', attrs:{STR:15,GES:14,KON:13,INT:12,WEI:10,CHA:8}, name:'', hintergrund:'Soldat', gesinnung:'Neutral Gut' };
+    let creatorState = { step:0, volk:'Mensch', klasse:'Kämpfer', attrs:{STR:15,GES:14,KON:13,INT:12,WEI:10,CHA:8}, racial:false, name:'', hintergrund:'Soldat', gesinnung:'Neutral Gut' };
     const CREATOR_TITLES = ['1 Volk','2 Klasse','3 Attribute','4 Details','5 Fertig'];
     function renderCreator(){
       const dots=document.getElementById('creatorSteps');
@@ -588,7 +600,9 @@
       const esc = (s)=> (typeof escapeHtml==='function'?escapeHtml(s):String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
       dots.innerHTML='';
       CREATOR_TITLES.forEach((t,i)=>{
-        const d=document.createElement('div');
+        const d=document.createElement('button');
+        d.type='button';
+        if(i===creatorState.step) d.setAttribute('aria-current','step');
         d.className='creator-dot'+(i===creatorState.step?' active':'');
         d.textContent=t;
         d.onclick=()=>{ creatorState.step=i; renderCreator(); };
@@ -600,24 +614,32 @@
       if(nextBtn) nextBtn.disabled = creatorState.step === CREATOR_TITLES.length - 1;
       const s=creatorState;
       if(s.step===0){
-        body.innerHTML='<label>Volk wählen</label><div class="pick-grid">'+CREATOR_VOLK.map(v=>`<div class="pick-card ${s.volk===v.n?'selected':''}" onclick="creatorPickVolk('${esc(v.n)}')"><b>${esc(v.n)}</b><span>${esc(v.b)}<br>${esc(v.d)}</span></div>`).join('')+'</div>';
+        body.innerHTML='<label>Volk wählen</label><div class="pick-grid">'+CREATOR_VOLK.map(v=>`<button type="button" class="pick-card ${s.volk===v.n?'selected':''}" aria-pressed="${s.volk===v.n}" onclick="creatorPickVolk('${esc(v.n)}')"><b>${esc(v.n)}</b><span>${esc(v.b)}<br>${esc(v.d)}</span></button>`).join('')+'</div>';
       } else if(s.step===1){
-        body.innerHTML='<label>Klasse wählen</label><div class="pick-grid">'+CREATOR_KLASSE.map(v=>`<div class="pick-card ${s.klasse===v.n?'selected':''}" onclick="creatorPickKlasse('${esc(v.n)}')"><b>${esc(v.n)}</b><span>${esc(v.b)}<br>${esc(v.d)}</span></div>`).join('')+'</div>';
+        body.innerHTML='<label>Klasse wählen</label><div class="pick-grid">'+CREATOR_KLASSE.map(v=>`<button type="button" class="pick-card ${s.klasse===v.n?'selected':''}" aria-pressed="${s.klasse===v.n}" onclick="creatorPickKlasse('${esc(v.n)}')"><b>${esc(v.n)}</b><span>${esc(v.b)}<br>${esc(v.d)}</span></button>`).join('')+'</div>';
       } else if(s.step===2){
         const rows=Object.keys(s.attrs).map(k=>{
           const m=Math.floor((s.attrs[k]-10)/2);
-          return `<div class="attr-row"><span class="attr-key">${esc(k)}</span><button type="button" class="mini-button" onclick="creatorAttr('${esc(k)}',-1)">−</button><span class="attr-val">${Number(s.attrs[k])||0} (${m>=0?'+':''}${m})</span><button type="button" class="mini-button" onclick="creatorAttr('${esc(k)}',1)">+</button></div>`;
+          return `<div class="attr-row"><span class="attr-key">${esc(k)}</span><button type="button" class="mini-button" onclick="creatorAttr('${esc(k)}',-1)" aria-label="${esc(k)} verringern">−</button><span class="attr-val">${Number(s.attrs[k])||0} (${m>=0?'+':''}${m})</span><button type="button" class="mini-button" onclick="creatorAttr('${esc(k)}',1)" aria-label="${esc(k)} erhöhen">+</button></div>`;
         }).join('');
-        body.innerHTML=`<label>Werte setzen oder 4W6 würfeln</label><div class="attr-list">${rows}</div><div class="dm-toolbar"><button type="button" class="mini-button" onclick="creatorRollAttrs()">🎲 4W6 (niedrigster weg)</button><button type="button" class="mini-button" onclick="creatorStandardArray()">Standard-Array</button></div>`;
+        body.innerHTML=`<label>Werte setzen oder 4W6 würfeln</label><div class="attr-list">${rows}</div><div class="dm-toolbar"><button type="button" class="mini-button" onclick="creatorRollAttrs()">4W6 würfeln (niedrigster weg)</button><button type="button" class="mini-button" onclick="creatorStandardArray()">Standardwerte (15–8)</button></div><div class="checkbox-field"><input type="checkbox" id="creatorRacial" ${s.racial?'checked':''} onchange="creatorState.racial=this.checked"><label for="creatorRacial">Volksbonus beim Übernehmen addieren: ${esc(s.volk)} (${esc(CREATOR_VOLK.find(v=>v.n===s.volk).b)})</label></div>`;
       } else if(s.step===3){
-        body.innerHTML=`<div class="grid2"><div><label>Charaktername</label><input type="text" id="creatorName" value="${esc(s.name)}" oninput="creatorState.name=this.value"></div><div><label>Hintergrund</label><input type="text" id="creatorHintergrund" value="${esc(s.hintergrund)}" oninput="creatorState.hintergrund=this.value"></div></div><div style="margin-top:8px;"><label>Gesinnung</label><select id="creatorGesinnung" onchange="creatorState.gesinnung=this.value">${['Rechtschaffen Gut','Neutral Gut','Chaotisch Gut','Rechtschaffen Neutral','Neutral','Chaotisch Neutral','Rechtschaffen Böse','Neutral Böse','Chaotisch Böse'].map(g=>`<option ${s.gesinnung===g?'selected':''}>${esc(g)}</option>`).join('')}</select></div><p style="font-size:13px;margin-top:8px;">Volk: <b>${esc(s.volk)}</b> · Klasse: <b>${esc(s.klasse)}</b></p>`;
+        body.innerHTML=`<div class="grid2"><div><label for="creatorName">Charaktername</label><input type="text" id="creatorName" value="${esc(s.name)}" oninput="creatorState.name=this.value"></div><div><label for="creatorHintergrund">Hintergrund</label><input type="text" list="hintergrund-optionen" id="creatorHintergrund" value="${esc(s.hintergrund)}" oninput="creatorState.hintergrund=this.value"></div></div><div style="margin-top:8px;"><label for="creatorGesinnung">Gesinnung</label><select id="creatorGesinnung" onchange="creatorState.gesinnung=this.value">${['Rechtschaffen Gut','Neutral Gut','Chaotisch Gut','Rechtschaffen Neutral','Neutral','Chaotisch Neutral','Rechtschaffen Böse','Neutral Böse','Chaotisch Böse'].map(g=>`<option ${s.gesinnung===g?'selected':''}>${esc(g)}</option>`).join('')}</select></div><p style="font-size:13px;margin-top:8px;">Volk: <b>${esc(s.volk)}</b> · Klasse: <b>${esc(s.klasse)}</b></p>`;
       } else {
-        body.innerHTML=`<div class="dm-card"><h3 style="font-size:16px;">✓ Bereit!</h3><div class="text"><b>${esc(s.name||'(namenlos)')}</b> – ${esc(s.volk)} ${esc(s.klasse)}<br><span class="sub">${esc(s.hintergrund)} · ${esc(s.gesinnung)}</span></div><div class="stat-row">${Object.keys(s.attrs).map(k=>`<span class="dm-chip">${esc(k)} ${Number(s.attrs[k])||0}</span>`).join('')}</div><div class="text sub">„Auf Bogen übernehmen“ schreibt die Werte auf den Charakterbogen. Mit der Checkbox darunter wird ein neuer Slot angelegt.</div></div>`;
+        body.innerHTML=`<div class="dm-card"><h3>Bereit fürs Abenteuer</h3><div class="text"><b>${esc(s.name||'Noch ohne Namen')}</b> – ${esc(s.volk)} ${esc(s.klasse)}<br><span class="sub">${esc(s.hintergrund)} · ${esc(s.gesinnung)}</span></div><div class="stat-row">${Object.keys(s.attrs).map(k=>`<span class="dm-chip">${esc(k)} ${creatorFinalAttr(k)}</span>`).join('')}</div><div class="text sub">„Auf Bogen übernehmen“ trägt diese Werte in den Charakterbogen ein.${s.racial?' Der Volksbonus ist eingerechnet.':''}</div></div>`;
       }
     }
-    function creatorPickVolk(n){ creatorState.volk=n; renderCreator(); }
-    function creatorPickKlasse(n){ creatorState.klasse=n; renderCreator(); }
-    function creatorAttr(k,d){ creatorState.attrs[k]=Math.max(3,Math.min(20,creatorState.attrs[k]+d)); renderCreator(); }
+    /* Volksbonus aus dem Anzeigetext lesen, z. B. '+2 STR, +1 CHA' oder '+1 alle Attribute'. */
+    function creatorFinalAttr(k){
+      const base=Number(creatorState.attrs[k])||0;
+      if(!creatorState.racial) return base;
+      const text=CREATOR_VOLK.find(v=>v.n===creatorState.volk).b;
+      const m=text.match(new RegExp('\\+(\\d) (?:'+k+'|alle)'));
+      return Math.min(20, base+(m?Number(m[1]):0));
+    }
+    function creatorPickVolk(n){ creatorState.volk=n; renderCreator(); document.querySelector('#creatorBody .selected').focus(); }
+    function creatorPickKlasse(n){ creatorState.klasse=n; renderCreator(); document.querySelector('#creatorBody .selected').focus(); }
+    function creatorAttr(k,d){ creatorState.attrs[k]=Math.max(3,Math.min(20,creatorState.attrs[k]+d)); renderCreator(); document.querySelector(`#creatorBody [onclick="creatorAttr('${k}',${d})"]`).focus(); }
     function creatorRollAttrs(){
       const roll=()=>{ const r=[1,2,3,4].map(()=>1+Math.floor(Math.random()*6)).sort((a,b)=>a-b); return r[1]+r[2]+r[3]; };
       ['STR','GES','KON','INT','WEI','CHA'].forEach(k=>creatorState.attrs[k]=roll());
@@ -631,27 +653,33 @@
       creatorState.klasse=CREATOR_KLASSE[Math.floor(Math.random()*CREATOR_KLASSE.length)].n;
       creatorRollAttrs(); renderCreator();
     }
-    function creatorApply(){
-      const asNew = document.getElementById('creatorNewSlot')?.checked;
-      if(asNew){
-        save();
-        const id=newSlotId();
-        try{ writeSlot(id,{}); }catch(e){ alert('Kein Speicherplatz.'); return; }
-        const idx=getSlotIndex(); idx.push({id:id,name:creatorState.name||''}); setSlotIndex(idx); setActiveSlotId(id);
-        resetForm(); renderSlotOptions();
-      } else if(hasActiveCharacter()){
-        if(!window.confirm('Der aktuelle Charakter wird mit den Creator-Daten überschrieben. Fortfahren?')) return;
+    async function creatorApply(){
+      let asNew = document.getElementById('creatorNewSlot')?.checked;
+      if(!asNew && !isBlankCharacter()){
+        const current=document.getElementById('charaktername').value.trim()||'Unbenannter Held';
+        const choice=await uiDialog({
+          title:'Charakter übernehmen',
+          text:`Möchtest du einen neuen Charakter anlegen oder die Grundwerte von „${current}“ überschreiben?`,
+          actions:[
+            {label:'Abbrechen',value:null,kind:'inactive'},
+            {label:`„${current}“ überschreiben`,value:'replace',kind:'inactive'},
+            {label:'Als neuen Charakter',value:'new',focus:true},
+          ],
+        });
+        if(!choice) return;
+        asNew = choice==='new';
       }
+      if(asNew && !newSlot()) return;
       const map={STR:'stärke',GES:'geschicklichkeit',KON:'konstitution',INT:'intelligenz',WEI:'weisheit',CHA:'charisma'};
-      Object.keys(map).forEach(k=>{ const el=document.getElementById(map[k]); if(el) el.value=creatorState.attrs[k]; });
+      Object.keys(map).forEach(k=>{ const el=document.getElementById(map[k]); if(el) el.value=creatorFinalAttr(k); });
       const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
       set('charaktername',creatorState.name); set('volk',creatorState.volk); set('klasse',creatorState.klasse); set('hintergrund',creatorState.hintergrund); set('gesinnung',creatorState.gesinnung); set('stufe',1);
       const hd={'Barbar':12,'Kämpfer':10,'Paladin':10,'Waldläufer':10,'Kleriker':8,'Druide':8,'Mönch':8,'Schurke':8,'Barde':8,'Hexenmeister':8,'Magier':6,'Zauberer':6};
-      const konMod=Math.floor((creatorState.attrs.KON-10)/2);
+      const konMod=Math.floor((creatorFinalAttr('KON')-10)/2);
       const tp=Math.max(1,(hd[creatorState.klasse]||8)+konMod);
       set('tpmax',tp); set('tpakt',tp);
       updateCalcs(); showPage(1);
-      alert('✨ Charakter übernommen!');
+      uiToast('Charakter übernommen. Viel Spaß beim Spielen!');
     }
 
     /* ---- Kreaturen & Items ---- */
@@ -667,8 +695,8 @@
         const cur=hpOf(c.id,c.hp);
         const pct=Math.round(100*cur/c.hp);
         const card=document.createElement('div');
-        card.className='dm-card';
-        card.innerHTML=`<div class="dm-card-head"><span class="emoji">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">HG ${c.cr} · ${c.xp} XP · RK ${c.ac} · ${c.speed}</div></div></div><div class="stat-row"><span class="dm-chip">STR ${c.str}</span><span class="dm-chip">GES ${c.dex??c.str}</span></div><div class="text">${c.desc}<br><i class="sub">${c.trait}</i></div><div class="hp-tracker"><button type="button" onclick="dmgHeal('${c.id}',${c.hp},-5)">−5</button><button type="button" onclick="dmgHeal('${c.id}',${c.hp},-1)">−1</button><span class="hp-val">${cur}/${c.hp}</span><button type="button" onclick="dmgHeal('${c.id}',${c.hp},1)">+1</button><button type="button" onclick="dmgHeal('${c.id}',${c.hp},5)">+5</button></div><div class="hp-bar"><div style="width:${pct}%"></div></div><div class="dm-card-actions"><button type="button" class="mini-button" onclick="dmgHeal('${c.id}',${c.hp},${c.hp})">↺ Reset</button><button type="button" class="mini-button" onclick="openWiki('${c.id}')">📖 Wiki</button><button type="button" class="mini-button" onclick="addMonsterToEncounter('${c.id}')">⚖️ Kampf</button></div>`;
+        card.className='dm-card'+(cur===0?' defeated':'');
+        card.innerHTML=`<div class="dm-card-head"><span class="emoji" aria-hidden="true">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">HG ${c.cr} · ${c.xp} XP · RK ${c.ac} · ${c.speed}</div></div></div><div class="stat-row"><span class="dm-chip">STR ${c.str}</span><span class="dm-chip">GES ${c.dex??c.str}</span></div><div class="text">${c.desc}<br><i class="sub">${c.trait}</i></div><div class="hp-tracker"><button type="button" class="hp-minus" aria-label="${c.name}: 5 Schaden" onclick="dmgHeal('${c.id}',${c.hp},-5)">−5</button><button type="button" class="hp-minus" aria-label="${c.name}: 1 Schaden" onclick="dmgHeal('${c.id}',${c.hp},-1)">−1</button><span class="hp-val">${cur}/${c.hp}</span><button type="button" class="hp-plus" aria-label="${c.name}: 1 heilen" onclick="dmgHeal('${c.id}',${c.hp},1)">+1</button><button type="button" class="hp-plus" aria-label="${c.name}: 5 heilen" onclick="dmgHeal('${c.id}',${c.hp},5)">+5</button></div><div class="hp-bar" data-state="${pct<=25?'low':pct<=50?'mid':'ok'}"><div style="width:${pct}%"></div></div><div class="dm-card-actions"><button type="button" class="mini-button" onclick="dmgHeal('${c.id}',${c.hp},${c.hp})">Zurücksetzen</button><button type="button" class="mini-button" onclick="openWiki('${c.id}')">Wiki</button><button type="button" class="mini-button" onclick="addMonsterToEncounter('${c.id}')">Zum Kampf</button></div>`;
         box.appendChild(card);
       });
       if(!list.length) box.innerHTML='<p class="dm-empty">Keine Kreatur gefunden. Suchbegriff zurücksetzen?</p>';
@@ -684,7 +712,7 @@
       list.forEach(c=>{
         const card=document.createElement('div');
         card.className='dm-card';
-        card.innerHTML=`<div class="dm-card-head"><span class="emoji">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">${c.type} · ${c.rarity}</div></div><span class="dm-chip">${c.price}</span></div><div class="text">${c.desc}</div><div class="dm-card-actions"><button type="button" class="mini-button" onclick="openWiki('${c.id}')">📖 Wiki</button><button type="button" class="mini-button" onclick="giveItemToChar('${c.name.replace(/'/g,"")}')">➕ Aufs Inventar</button></div>`;
+        card.innerHTML=`<div class="dm-card-head"><span class="emoji">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">${c.type} · ${c.rarity}</div></div><span class="dm-chip">${c.price}</span></div><div class="text">${c.desc}</div><div class="dm-card-actions"><button type="button" class="mini-button" onclick="openWiki('${c.id}')">Wiki</button><button type="button" class="mini-button" onclick="giveItemToChar('${c.name.replace(/'/g,"")}')">Ins Inventar legen</button></div>`;
         box.appendChild(card);
       });
       if(!list.length) box.innerHTML='<p class="dm-empty">Kein Gegenstand gefunden. Suchbegriff zurücksetzen?</p>';
@@ -696,14 +724,15 @@
         ensureInvRows(invRowCount+1);
         if(invRowCount>vorher) i=firstFreeInvRow();
       }
-      if(i<0){ showPage(4); alert('Inventar voll (max. '+INV_MAX_ROWS+' Zeilen) – bitte selbst eintragen: '+name); return; }
+      if(i<0){ showPage(4); uiToast('Das Inventar ist voll (max. '+INV_MAX_ROWS+' Zeilen). „'+name+'“ wurde nicht hinzugefügt.','error'); return; }
        const el=document.getElementById('inv-name-'+i);
-       if(!el) { showPage(4); alert('Inventar voll (max. '+INV_MAX_ROWS+' Zeilen) – bitte selbst eintragen: '+name); return; }
+       if(!el) { showPage(4); uiToast('Das Inventar ist voll (max. '+INV_MAX_ROWS+' Zeilen). „'+name+'“ wurde nicht hinzugefügt.','error'); return; }
        el.value=name;
        const anz=document.getElementById('inv-anz-'+i);
        if(anz&&!anz.value) anz.value=1;
       syncInvRows();
-      save(); showPage(4); alert('➕ „'+name+'“ ins Inventar gelegt (Zeile '+(i+1)+').');
+      save(); document.dispatchEvent(new Event('change'));
+      uiToast('„'+name+'“ liegt jetzt im Inventar.','success',{action:'Ansehen',onAction:()=>showPage(4)});
     }
 
     /* ---- Kampfplaner ---- */
@@ -719,7 +748,7 @@
       idx.forEach(s=>{
         let d={}; try{ d=JSON.parse(readSlotRaw(s.id)||'{}'); }catch(e){}
         const lvl=Math.max(1,Math.min(20,parseInt(d.stufe)||1));
-        const nm=d.charaktername||s.name||'(unbenannt)';
+        const nm=d.charaktername||s.name||'Unbenannter Held';
         const row=document.createElement('label');
         row.className='dm-row';
         row.innerHTML=`<input type="checkbox" checked data-plvl="${lvl}"><span class="dm-row-name"><b>${esc(nm)}</b> · Stufe ${lvl}</span><span class="dm-chip">TP ${esc(d.tpmax||'?')}</span>`;
@@ -766,10 +795,10 @@
       const mult = count<=1?1:count===2?1.5:count<=6?2:count<=10?2.5:count<=14?3:4;
       const adj=totalXP*mult;
       let diff='Trivial', color='var(--accent)', advice='Lockere Übung. Gegner erhöhen oder Überraschung einbauen.';
-      if(adj>=dead){ diff='TÖDLICH ☠️'; color='#a02c2c'; advice='Sehr gefährlich! Ein Charakter könnte sterben. Heilung, Fluchtweg oder Verbündete einplanen.'; }
-      else if(adj>=hard){ diff='Schwer ⚔️'; color='#b06a1e'; advice='Fordernd aber schaffbar. Gruppe sollte voll ausgeruht sein & Taktik nutzen.'; }
-      else if(adj>=med){ diff='Mittel 🛡️'; color='#5c7a3a'; advice='Gute Standard-Herausforderung. Ressourcen werden verbraucht.'; }
-      else if(adj>=easy){ diff='Leicht 🌿'; color='#5c7a3a'; advice='Zum Aufwärmen. Passt für erschöpfte Gruppen.'; }
+      if(adj>=dead){ diff='Tödlich'; color='var(--hp-low)'; advice='Sehr gefährlich! Ein Charakter könnte sterben. Heilung, Fluchtweg oder Verbündete einplanen.'; }
+      else if(adj>=hard){ diff='Schwer'; color='var(--hp-mid)'; advice='Fordernd aber schaffbar. Gruppe sollte voll ausgeruht sein & Taktik nutzen.'; }
+      else if(adj>=med){ diff='Mittel'; color='var(--hp-ok)'; advice='Gute Standard-Herausforderung. Ressourcen werden verbraucht.'; }
+      else if(adj>=easy){ diff='Leicht'; color='var(--hp-ok)'; advice='Zum Aufwärmen. Passt für erschöpfte Gruppen.'; }
       const avgLvl=(lvls.reduce((a,b)=>a+b,0)/n).toFixed(1);
       if(res) res.innerHTML=`<div class="dm-card dm-card-plain"><div class="stat-row"><span class="dm-chip">Gruppe: ${n}</span><span class="dm-chip">Ø Stufe ${avgLvl}</span><span class="dm-chip">Gegner: ${count}</span><span class="dm-chip">Multiplikator ×${mult}</span></div><div class="text">Monster-XP <b>${totalXP}</b> × ${mult} = <b>${adj}</b> angepasste XP</div><div class="stat-row"><span class="dm-chip">Leicht ab ${easy}</span><span class="dm-chip">Mittel ab ${med}</span><span class="dm-chip">Schwer ab ${hard}</span><span class="dm-chip">Tödlich ab ${dead}</span></div></div>`;
       if(verdict){
@@ -793,7 +822,8 @@
       box.innerHTML='';
       keys.forEach(k=>{
         const e=WIKI[k];
-        const d=document.createElement('div');
+        const d=document.createElement('button');
+        d.type='button';
         d.className='dm-list-item'+(k===wikiCurrent?' active':'');
         d.dataset.key=k;
         d.innerHTML=`<span class="dm-list-emoji">${e.img}</span><span class="dm-list-title">${e.t}</span>`;
@@ -805,7 +835,7 @@
     function wikiHtml(key){
       const e=wikiEntry(key);
       if(!e) return '<p>Kein Artikel gefunden.</p>';
-      const links=(e.links||[]).map(l=>WIKI[l]?`<span class="wiki-link" onclick="openWiki('${l}')">${WIKI[l].img} ${WIKI[l].t}</span>`:'').join(' • ');
+      const links=(e.links||[]).map(l=>WIKI[l]?`<button type="button" class="wiki-link" onclick="openWiki('${l}')">${WIKI[l].t}</button>`:'').join(' • ');
       // Kreatur/Item-Extras
       const c=CREATURES.find(x=>x.id===key);
       const it=ITEMS.find(x=>x.id===key);
@@ -831,10 +861,10 @@
         // Fallback: Kreatur/Item ohne Wiki-Eintrag generisch zeigen
         const c=CREATURES.find(x=>x.id===key);
         const it=ITEMS.find(x=>x.id===key);
-        if(t) t.textContent=(c?c.name:it?it.name:key).toUpperCase();
+        if(t) t.textContent=(c?c.name:it?it.name:key);
         if(b) b.innerHTML=c?`<h2>${c.emoji} ${c.name}</h2><p>${c.desc} ${c.trait}</p>`:it?`<h2>${it.emoji} ${it.name}</h2><p>${it.desc}</p>`:'<p>Kein Artikel.</p>';
       } else {
-        if(t) t.textContent='📖 '+e.t.toUpperCase();
+        if(t) t.textContent='Regeln & Wissen';
         if(b) b.innerHTML=wikiHtml(key);
       }
       if(o) o.classList.add('active');
@@ -857,7 +887,7 @@
     }
 
     /* ---- Cloud-Sync: DM-State von anderen Geraeten uebernehmen ---- */
-    window.addEventListener('dnd-dm-synced', () => {
+    document.addEventListener('dnd-dm-synced', () => {
       try { dmHP = JSON.parse(localStorage.getItem('dndDM_HP') || '{}'); } catch(e){ dmHP = {}; }
       if (typeof renderCreatures === 'function') renderCreatures();
     });
