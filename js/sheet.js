@@ -86,7 +86,7 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.dataset.nav = p.n;
-        btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24">${navIcons[p.n]}</svg><span class="nav-long">${p.t}</span><span class="nav-short" aria-hidden="true">${p.short || p.t}</span>`;
+        btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24">${navIcons[p.n]}</svg><span class="nav-long">${p.t}</span><span class="nav-short">${p.short || p.t}</span>`;
         btn.onclick = () => showPage(p.n);
         if (p.dm) btn.classList.add('dm-btn');
         if (p.n === 'ADMIN') { btn.id = 'navAdmin'; btn.hidden = true; }
