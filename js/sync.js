@@ -79,8 +79,7 @@
   function lockUpload(id) {
     return new Promise(granted => {
       locks.request(['dnd-upload', id, TAB, ++lockNo].join(':'), () => new Promise(done => {
-        // 100 ms Reserve, bis localStorage auch in den anderen Tabs angekommen ist.
-        const release = () => { held.delete(release); setTimeout(done, 100); };
+        const release = () => { held.delete(release); done(); };
         held.add(release);
         granted(release);
       })).catch(() => granted(() => {}));
@@ -91,6 +90,8 @@
     const names = (await locks.query()).held.map(l => l.name.split(':'))
       .filter(n => n[0] === 'dnd-upload' && n[2] !== TAB && (!id || n[1] === id));
     await Promise.all(names.map(n => locks.request(n.join(':'), () => {})));
+    // Reserve, bis das localStorage des anderen Tabs auch hier angekommen ist.
+    if (names.length) await new Promise(done => setTimeout(done, 100));
   }
   function hasSlot(id) { return L.getSlotIndex().some(s => s.id === id); }
   /* Zeilen und Loeschungen je Slot in der Reihenfolge ihres Eintreffens anwenden. */
