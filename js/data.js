@@ -137,50 +137,19 @@
     }
 
 
-    const pdfLibSources = [
-      'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js',
-      'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
-      'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'
-    ];
+    /* pdf-lib ist groß und wird nur für den Export gebraucht, deshalb erst bei Bedarf laden. */
     let pdfLibPromise = null;
-
-    function loadPdfLibFrom(src) {
-      return new Promise((resolve, reject) => {
-        if (window.PDFLib) {
-          resolve();
-          return;
-        }
-        const existing = document.querySelector(`script[data-pdf-lib="${src}"]`);
-        if (existing) {
-          existing.addEventListener('load', () => resolve());
-          existing.addEventListener('error', () => reject(new Error('PDF-Lib konnte nicht geladen werden.')));
-          return;
-        }
+    function ensurePdfLib() {
+      pdfLibPromise = pdfLibPromise || new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = src;
-        script.async = true;
-        script.dataset.pdfLib = src;
-        script.onload = () => resolve();
-        script.onerror = () => reject(new Error('PDF-Lib konnte nicht geladen werden.'));
+        script.src = 'vendor/pdf-lib.min.js';
+        script.onload = resolve;
+        script.onerror = () => {
+          script.remove();
+          pdfLibPromise = null; // der nächste Versuch lädt neu
+          reject(new Error('PDF-Lib konnte nicht geladen werden.'));
+        };
         document.head.appendChild(script);
       });
-    }
-
-    async function ensurePdfLib() {
-      if (window.PDFLib) return;
-      if (!pdfLibPromise) {
-        pdfLibPromise = (async () => {
-          for (const src of pdfLibSources) {
-            try {
-              await loadPdfLibFrom(src);
-              if (window.PDFLib) return;
-            } catch (err) {
-              // next CDN
-            }
-          }
-          pdfLibPromise = null;
-          throw new Error('PDF-Lib konnte nicht geladen werden.');
-        })();
-      }
       return pdfLibPromise;
     }

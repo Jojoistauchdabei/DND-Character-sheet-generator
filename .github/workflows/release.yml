@@ -15,6 +15,12 @@ permissions:
   contents: write
   checks: write
 
+# Tag-Push und manueller Start fuer denselben Tag liefen bisher doppelt.
+# Der neuere Lauf ersetzt den aelteren und laedt alle Assets neu hoch.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   desktop:
     strategy:
@@ -34,9 +40,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'ubuntu-latest' && 'x86_64-unknown-linux-gnu' || 'x86_64-pc-windows-msvc' }}
+      # Rust stable ist auf den GitHub-Runnern vorinstalliert.
+      - name: Rust-Version anzeigen
+        run: rustc --version
 
       - name: Linux-Abhaengigkeiten (WebKitGTK)
         if: matrix.platform == 'ubuntu-latest'
@@ -86,9 +92,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      # Rust stable ist vorinstalliert; gebaut wird nur arm64.
+      - name: Rust-Target fuer Android
+        run: rustup target add aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -99,12 +105,17 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Android SDK-Lizenzen + NDK installieren
+      # Das Runner-Image bringt NDK 27 LTS mit; nur ohne NDK 27 wird installiert.
+      - name: Android NDK 27 bereitstellen
         run: |
-          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-          yes | $SDKM --licenses >/dev/null
-          $SDKM --install "ndk;27.0.12077973" >/dev/null
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> $GITHUB_ENV
+          NDK=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -name '27.*' 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK" ]; then
+            SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+            yes | $SDKM --licenses >/dev/null
+            $SDKM --install "ndk;27.0.12077973" >/dev/null
+            NDK=$ANDROID_HOME/ndk/27.0.12077973
+          fi
+          echo "NDK_HOME=$NDK" >> $GITHUB_ENV
 
       - name: npm ci
         run: npm ci
@@ -113,7 +124,7 @@ jobs:
         run: npm run build:dist
 
       - name: Tauri Android initialisieren
-        run: npx tauri android init
+        run: npx tauri android init --skip-targets-install
 
       - name: Keystore vorbereiten (Secret oder Bootstrap)
         env:
@@ -126,7 +137,7 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > $ANDROID_DIR/keystore.jks
           else
-            echo "::warning::Keine ANDROID_KEYSTORE_* Secrets gesetzt - es wird ein Bootstrap-Keystore erzeugt (als Artifact hochgeladen)."
+            echo "::warning::Keine ANDROID_KEYSTORE_* Secrets gesetzt - es wird ein Bootstrap-Keystore erzeugt."
             keytool -genkeypair -v -keystore $ANDROID_DIR/keystore.jks -alias dnd -keyalg RSA -keysize 2048 -validity 10000 -storepass dndbootstrap -keypass dndbootstrap -dname "CN=DnD Charakterbogen, OU=DnD, O=DnD, L=Internet, C=DE"
           fi
           echo "keyAlias=${ANDROID_KEY_ALIAS:-dnd}" > $ANDROID_DIR/keystore.properties
@@ -163,14 +174,6 @@ jobs:
       - name: APK bauen (arm64)
         run: npx tauri android build --apk --target aarch64
 
-      - name: Keystore als Artifact sichern
-        if: env.ANDROID_KEYSTORE_BASE64 == ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-keystore
-          path: src-tauri/gen/android/keystore.jks
-          retention-days: 7
-
       - name: APK umbenennen
         run: |
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
@@ -206,7 +209,11 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Fertiges Binary statt "cargo install" (sonst ~2-3 min Kompilieren pro Release).
+      - name: cargo-audit installieren
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: cargo-audit@0.23.0
 
       - name: npm audit (Laufzeit-Abhaengigkeiten)
         run: npm audit --omit=dev || true
