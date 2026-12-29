@@ -69,41 +69,39 @@
     return cloudState.get(id);
   }
   function forget(id) { const c = cloud(id); c.known = null; c.rev++; }
-  /* Laufende Uploads aller Tabs (Pruefsumme des Inhalts). So haelt ein zweiter Tab den
-   * Upload des ersten nicht fuer eine fremde Aenderung und schreibt ihn nicht ueber
-   * das, was dort inzwischen weitergetippt wurde. */
-  const SENDING_PREFIX = 'dndCloudSending_'; // ein Eintrag je Upload, damit sich Tabs nicht ueberschreiben
-  const SENDING_MAX_MS = 120000; // falls der Tab mitten im Upload geschlossen wurde
-  function checksum(s) {
-    let a = 5381, b = 52711;
-    for (let i = 0; i < s.length; i++) {
-      const c = s.charCodeAt(i);
-      a = Math.imul(a, 33) ^ c;
-      b = Math.imul(b, 31) + c | 0;
-    }
-    return s.length + ':' + (a >>> 0) + ':' + (b >>> 0);
+  /* Jeder Upload haelt eine Sperre, bis sein Zeitstempel gemerkt ist. Andere Tabs warten mit
+   * Cloud-Zeilen darauf, sonst schrieben sie diesen Upload ueber neuere Eingaben. */
+  const locks = typeof navigator !== 'undefined' && navigator.locks;
+  const TAB = Math.random().toString(36).slice(2);
+  const held = new Set();
+  const queues = new Map();
+  let lockNo = 0;
+  function lockUpload(id) {
+    return new Promise(granted => {
+      locks.request(['dnd-upload', id, TAB, ++lockNo].join(':'), () => new Promise(done => {
+        // 100 ms Reserve, bis localStorage auch in den anderen Tabs angekommen ist.
+        const release = () => { held.delete(release); setTimeout(done, 100); };
+        held.add(release);
+        granted(release);
+      })).catch(() => granted(() => {}));
+    });
   }
-  function readSending() {
-    return Object.keys(localStorage).filter(k => k.startsWith(SENDING_PREFIX)).map(k => {
-      try {
-        const s = JSON.parse(localStorage.getItem(k));
-        if (Math.abs(Date.now() - s.at) < SENDING_MAX_MS) return s;
-      } catch (e) {}
-      unmarkSending(k);
-      return null;
-    }).filter(Boolean);
+  async function otherUploads(id) {
+    if (!locks) return;
+    const names = (await locks.query()).held.map(l => l.name.split(':'))
+      .filter(n => n[0] === 'dnd-upload' && n[2] !== TAB && (!id || n[1] === id));
+    await Promise.all(names.map(n => locks.request(n.join(':'), () => {})));
   }
-  function markSending(id, key) {
-    const tag = SENDING_PREFIX + Math.random().toString(36).slice(2);
-    try { localStorage.setItem(tag, JSON.stringify({ id, sum: checksum(key), at: Date.now() })); } catch (e) {}
-    return tag;
-  }
-  function unmarkSending(tag) { try { localStorage.removeItem(tag); } catch (e) {} }
-  function isSending(id, key) {
-    const list = readSending().filter(s => s.id === id);
-    if (!list.length) return false;
-    const sum = checksum(key);
-    return list.some(s => s.sum === sum);
+  function hasSlot(id) { return L.getSlotIndex().some(s => s.id === id); }
+  /* Zeilen und Loeschungen je Slot in der Reihenfolge ihres Eintreffens anwenden. */
+  function afterUploads(id, apply) {
+    if (!locks) { apply(); return; }
+    const startUser = user;
+    queues.set(id, (queues.get(id) || Promise.resolve()).then(async () => {
+      const had = hasSlot(id);
+      await otherUploads(id).catch(() => {});
+      if (user === startUser && (!had || hasSlot(id))) apply(); // sonst abgemeldet oder hier geloescht
+    }).catch(e => console.warn('Live-Sync (sheets) Fehler:', (e && e.message) || e)));
   }
   function isOwnEcho(id, key) { const c = cloud(id); return c.open > 0 && c.key === key; }
   async function upload(id, key, query) {
@@ -265,14 +263,12 @@
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
       const key = contentKey(safeName, payload);
       if (cloud(id).known === key) return;
-      const tag = markSending(id, key);
       const { error, data: pushedRows } = await upload(id, key, client.from('sheets').upsert({
         user_id: user.id,
         slot_id: id,
         name: safeName,
         data: payload,
       }).select('slot_id,updated_at').abortSignal(signal));
-      if (error || (user && user.id !== uid)) unmarkSending(tag);
       if (user && user.id !== uid) return; // inzwischen anderes Konto
       if (error) {
         failed.add(id);
@@ -283,11 +279,14 @@
         ? String(pushedRows[0].updated_at)
         : new Date().toISOString();
       markSlotUpdated(id, pushedIso);
-      unmarkSending(tag); // ab jetzt erkennt der Zeitstempel das Echo
       ownEcho.set(id, pushedIso);
       pruneEchoes();
     };
-    await Promise.all(ids.map(id => pushSlot(id).catch(() => { failed.add(id); })));
+    await Promise.all(ids.map(async (id) => {
+      const release = locks ? await lockUpload(id) : () => {};
+      signal.addEventListener('abort', release);
+      try { if (flushing === signal) await pushSlot(id); } catch (e) { failed.add(id); } finally { release(); }
+    }));
     if (user && user.id === uid) failed.forEach(x => dirty.add(x));
     if (dmDirty && flushing === signal) await pushDm(uid, signal);
   }
@@ -312,20 +311,14 @@
     let indexChanged = false;
     const idx = L.getSlotIndex();
     const entry = idx.find(s => s.id === slotId);
-    // Upload aus diesem Browser: der lokale Stand ist gleich oder neuer, also behalten.
-    const ours = !!entry && L.readSlotRaw(slotId) !== null && isSending(slotId, key);
     if (!entry) {
       idx.push({ id: slotId, name: String(row.name || '') });
       indexChanged = true;
-    } else if (!ours && entry.name !== String(row.name || '')) {
+    } else if (entry.name !== String(row.name || '')) {
       entry.name = String(row.name || '');
       indexChanged = true;
     }
-    let metaIso = (readMeta().slots || {})[slotId] || '';
-    if (ours && iso && new Date(iso) > new Date(metaIso || 0)) {
-      markSlotUpdated(slotId, iso);
-      metaIso = iso;
-    }
+    const metaIso = (readMeta().slots || {})[slotId] || '';
     if (!iso || new Date(iso) > new Date(metaIso || 0)) {
       L.writeSlot(slotId, row.data);
       markSlotUpdated(slotId, iso);
@@ -374,17 +367,10 @@
   function reloadActive() {
     const id = L.getActiveSlotId();
     const clean = cloud(id).known !== null && cloud(id).known === localKey(id);
-    let kept = false;
-    if (L.typingField && L.typingField()) {
-      // Hier wird gerade getippt: Text und Cursor behalten, nur den Rest uebernehmen.
-      kept = L.takeStored(L.readSlotRaw(id));
-      save();
-    } else {
-      if (typeof resetForm === 'function') resetForm();
-      L.load();
-      if (typeof updateCalcs === 'function') updateCalcs();
-    }
-    if (!clean || kept) return;
+    if (typeof resetForm === 'function') resetForm();
+    L.load();
+    if (typeof updateCalcs === 'function') updateCalcs();
+    if (!clean) return;
     cloud(id).known = localKey(id);
     dirty.delete(id);
   }
@@ -405,7 +391,8 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sheets', filter: userFilter }, (payload) => {
         try {
           if (payload.eventType === 'DELETE') {
-            processRemoteDelete((payload.old || {}).slot_id);
+            const goneId = (payload.old || {}).slot_id;
+            afterUploads(goneId, () => processRemoteDelete(goneId));
             return;
           }
           const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
@@ -421,7 +408,7 @@
             markSlotUpdated(row.slot_id, row.updated_at || '');
             return;
           }
-          applyRemoteActive(row);
+          afterUploads(row.slot_id, () => applyRemoteActive(row));
         } catch (e) {
           console.warn('Live-Sync (sheets) Fehler:', (e && e.message) || e);
         }
@@ -469,11 +456,13 @@
     const snapshot = () => new Map([...cloudState].map(([id, c]) => [id, c.rev]));
     const unchanged = (before, id) => !cloud(id).open && cloud(id).rev === (before.get(id) || 0);
     let before = snapshot();
+    const hadIds = L.getSlotIndex().map(s => s.id);
     let rows = null, pullErr = null;
     try {
       const res = await client.from('sheets').select('slot_id,name,data,updated_at');
       rows = res.data; pullErr = res.error;
     } catch (e) { pullErr = e; }
+    await otherUploads().catch(() => {});
     if (user !== startUser) return; // inzwischen abgemeldet oder anderes Konto
     if (pullErr) throw pullErr;
 
@@ -484,6 +473,7 @@
     (rows || []).forEach(row => {
       if (!isValidSlotId(row && row.slot_id)) return;
       remoteIds.add(row.slot_id);
+      if (locks && hadIds.includes(row.slot_id) && !hasSlot(row.slot_id)) return; // inzwischen hier geloescht
       const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
       if (r.touched) activeTouched = true;
     });
@@ -539,6 +529,7 @@
   function stopSync() {
     unsubscribeRealtime();
     user = null;
+    held.forEach(release => release());
     flushing = null;
     nextPushAt = 0;
     dirty.clear();

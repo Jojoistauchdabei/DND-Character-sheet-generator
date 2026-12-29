@@ -885,7 +885,6 @@
       SLOT_PREFIX, SLOT_INDEX_KEY, SLOT_ACTIVE_KEY,
       readSlotRaw, writeSlot, getSlotIndex, setSlotIndex,
       getActiveSlotId, setActiveSlotId, renderSlotOptions, load,
-      typingField, takeStored,
     };
 
     /* Meldet eine lokale Änderung an das Sync-Modul. Ohne Anmeldung ist
