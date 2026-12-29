@@ -69,6 +69,42 @@
     return cloudState.get(id);
   }
   function forget(id) { const c = cloud(id); c.known = null; c.rev++; }
+  /* Laufende Uploads aller Tabs (Pruefsumme des Inhalts). So haelt ein zweiter Tab den
+   * Upload des ersten nicht fuer eine fremde Aenderung und schreibt ihn nicht ueber
+   * das, was dort inzwischen weitergetippt wurde. */
+  const SENDING_PREFIX = 'dndCloudSending_'; // ein Eintrag je Upload, damit sich Tabs nicht ueberschreiben
+  const SENDING_MAX_MS = 120000; // falls der Tab mitten im Upload geschlossen wurde
+  function checksum(s) {
+    let a = 5381, b = 52711;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      a = Math.imul(a, 33) ^ c;
+      b = Math.imul(b, 31) + c | 0;
+    }
+    return s.length + ':' + (a >>> 0) + ':' + (b >>> 0);
+  }
+  function readSending() {
+    return Object.keys(localStorage).filter(k => k.startsWith(SENDING_PREFIX)).map(k => {
+      try {
+        const s = JSON.parse(localStorage.getItem(k));
+        if (Math.abs(Date.now() - s.at) < SENDING_MAX_MS) return s;
+      } catch (e) {}
+      unmarkSending(k);
+      return null;
+    }).filter(Boolean);
+  }
+  function markSending(id, key) {
+    const tag = SENDING_PREFIX + Math.random().toString(36).slice(2);
+    try { localStorage.setItem(tag, JSON.stringify({ id, sum: checksum(key), at: Date.now() })); } catch (e) {}
+    return tag;
+  }
+  function unmarkSending(tag) { try { localStorage.removeItem(tag); } catch (e) {} }
+  function isSending(id, key) {
+    const list = readSending().filter(s => s.id === id);
+    if (!list.length) return false;
+    const sum = checksum(key);
+    return list.some(s => s.sum === sum);
+  }
   function isOwnEcho(id, key) { const c = cloud(id); return c.open > 0 && c.key === key; }
   async function upload(id, key, query) {
     const c = cloud(id);
@@ -229,12 +265,14 @@
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
       const key = contentKey(safeName, payload);
       if (cloud(id).known === key) return;
+      const tag = markSending(id, key);
       const { error, data: pushedRows } = await upload(id, key, client.from('sheets').upsert({
         user_id: user.id,
         slot_id: id,
         name: safeName,
         data: payload,
       }).select('slot_id,updated_at').abortSignal(signal));
+      if (error || (user && user.id !== uid)) unmarkSending(tag);
       if (user && user.id !== uid) return; // inzwischen anderes Konto
       if (error) {
         failed.add(id);
@@ -245,6 +283,7 @@
         ? String(pushedRows[0].updated_at)
         : new Date().toISOString();
       markSlotUpdated(id, pushedIso);
+      unmarkSending(tag); // ab jetzt erkennt der Zeitstempel das Echo
       ownEcho.set(id, pushedIso);
       pruneEchoes();
     };
@@ -273,14 +312,20 @@
     let indexChanged = false;
     const idx = L.getSlotIndex();
     const entry = idx.find(s => s.id === slotId);
+    // Upload aus diesem Browser: der lokale Stand ist gleich oder neuer, also behalten.
+    const ours = !!entry && L.readSlotRaw(slotId) !== null && isSending(slotId, key);
     if (!entry) {
       idx.push({ id: slotId, name: String(row.name || '') });
       indexChanged = true;
-    } else if (entry.name !== String(row.name || '')) {
+    } else if (!ours && entry.name !== String(row.name || '')) {
       entry.name = String(row.name || '');
       indexChanged = true;
     }
-    const metaIso = (readMeta().slots || {})[slotId] || '';
+    let metaIso = (readMeta().slots || {})[slotId] || '';
+    if (ours && iso && new Date(iso) > new Date(metaIso || 0)) {
+      markSlotUpdated(slotId, iso);
+      metaIso = iso;
+    }
     if (!iso || new Date(iso) > new Date(metaIso || 0)) {
       L.writeSlot(slotId, row.data);
       markSlotUpdated(slotId, iso);
@@ -329,10 +374,17 @@
   function reloadActive() {
     const id = L.getActiveSlotId();
     const clean = cloud(id).known !== null && cloud(id).known === localKey(id);
-    if (typeof resetForm === 'function') resetForm();
-    L.load();
-    if (typeof updateCalcs === 'function') updateCalcs();
-    if (!clean) return;
+    let kept = false;
+    if (L.typingField && L.typingField()) {
+      // Hier wird gerade getippt: Text und Cursor behalten, nur den Rest uebernehmen.
+      kept = L.takeStored(L.readSlotRaw(id));
+      save();
+    } else {
+      if (typeof resetForm === 'function') resetForm();
+      L.load();
+      if (typeof updateCalcs === 'function') updateCalcs();
+    }
+    if (!clean || kept) return;
     cloud(id).known = localKey(id);
     dirty.delete(id);
   }

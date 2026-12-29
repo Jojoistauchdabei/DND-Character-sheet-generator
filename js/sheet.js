@@ -155,6 +155,7 @@
       attachDatalist('hintergrund', hintergründe);
       attachDatalist('zaubattr', ['STR', 'GES', 'KON', 'INT', 'WEI', 'CHA']);
 
+      document.addEventListener('input', (e) => { typedEl = e.target; typedAt = Date.now(); }, true);
       document.addEventListener('input', (e) => {
         const el = e.target;
         if (!el || !el.id || el.id === 'importFile' || el.id === 'importPdfFile') return;
@@ -170,8 +171,13 @@
           load();
           updateCalcs();
           renderSlotOptions();
+        } else if (e.newValue !== null && !refreshTimer && e.key === slotKeyOf(getActiveSlotId())) {
+          // Beim Tippen im anderen Tab kommt das je Taste: höchstens 5-mal pro Sekunde übernehmen.
+          refreshTimer = setTimeout(refreshFromOtherTab, 200);
         }
       });
+      // Eingefrorene Hintergrund-Tabs (Handy) bekommen keine storage-Ereignisse.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshFromOtherTab(); });
 
       migrateStorage();
       renderSlotOptions();
@@ -226,7 +232,7 @@
       return data;
     }
 
-     function applyData(data) {
+     function applyData(data, partial) {
        if (!data || typeof data !== 'object') return;
        if (data.skillProfs) {
         skillProfs = normalizeSkillProfs(data.skillProfs);
@@ -234,8 +240,10 @@
       if (data.savingThrowProfs) {
         savingThrowProfs = normalizeSavingThrowProfs(data.savingThrowProfs);
       }
-      setAussehenBild('');
-      setKarteBild('');
+      if (!partial) {
+        setAussehenBild('');
+        setKarteBild('');
+      }
       ensureInvRowsForData(data);
       Object.keys(data).forEach(key => {
         if (key === 'skillProfs' || key === 'charSlots') return;
@@ -263,6 +271,83 @@
         const v = data.inspiration;
         document.getElementById('inspiration-box').classList.toggle('active', v === true || v === 'true' || v === 1 || v === '1');
       }
+    }
+
+    /* ---- Derselbe Charakter in mehreren Tabs --------------------------------
+     * shownRaw ist der gespeicherte Stand, den das Formular zeigt, shownData sind
+     * die Formularwerte dazu. Weicht ein Feld davon ab, wurde es hier geändert und
+     * bleibt; alle anderen Felder übernehmen, was ein anderer Tab gespeichert hat.
+     * Das Übernehmen speichert nicht, sonst schaukeln sich die Tabs gegenseitig hoch. */
+    let shownRaw = null;
+    let shownData = null;
+    let refreshing = false;
+    let refreshTimer = null;
+    let typedEl = null;
+    let typedAt = 0;
+    const TYPING_MS = 5000;
+
+    function rememberShown(raw, data) {
+      shownRaw = raw;
+      shownData = Object.assign({}, data, {
+        skillProfs: Object.assign({}, data.skillProfs),
+        savingThrowProfs: Object.assign({}, data.savingThrowProfs),
+      });
+    }
+
+    function sameValue(a, b) {
+      if (a === b) return true;
+      if ((a && typeof a === 'object') || (b && typeof b === 'object')) return JSON.stringify(a) === JSON.stringify(b);
+      return String(a == null ? '' : a) === String(b == null ? '' : b);
+    }
+
+    function emptyValue(key, current) {
+      if (typeof current === 'boolean') return false;
+      if (current && typeof current === 'object') return {};
+      const el = document.getElementById(key);
+      return el && el.tagName === 'SELECT' && el.options.length ? el.options[0].value : '';
+    }
+
+    /* Feld, in dem gerade getippt wird: Text und Cursor nicht anfassen. */
+    function typingField() {
+      const el = document.activeElement;
+      return el && el === typedEl && document.hasFocus() && Date.now() - typedAt < TYPING_MS ? el : null;
+    }
+
+    /* Übernimmt den gespeicherten Stand ins Formular. Ergebnis: true, wenn hier
+     * Eingaben stehen blieben, die noch nicht gespeichert sind. */
+    function takeStored(raw) {
+      let stored;
+      try { stored = JSON.parse(raw); } catch (e) { return false; }
+      if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false;
+      const typing = typingField();
+      const text = typing && typing.value;
+      const form = collectData();
+      const patch = {};
+      const kept = {};
+      new Set(Object.keys(form).concat(Object.keys(stored))).forEach(key => {
+        const value = key in stored ? stored[key] : emptyValue(key, form[key]);
+        if (sameValue(form[key], value)) return;
+        const changedHere = shownData && !sameValue(form[key], shownData[key]);
+        if (changedHere || (typing && typing.id === key)) kept[key] = value;
+        else patch[key] = value;
+      });
+      refreshing = true;
+      try {
+        applyData(patch, true);
+        updateCalcs();
+        if (typing && typing.value !== text) typing.value = text; // updateCalcs() füllt eine leere Stufe
+      } finally { refreshing = false; }
+      if ('charaktername' in patch) renderSlotOptions();
+      rememberShown(raw, Object.assign(collectData(), kept));
+      return Object.keys(kept).length > 0;
+    }
+
+    function refreshFromOtherTab() {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      const raw = readSlotRaw(getActiveSlotId());
+      if (raw === null || raw === shownRaw) return; // gelöscht oder schon angezeigt
+      if (takeStored(raw)) save();
     }
 
     let saveWarned = false;
@@ -411,6 +496,7 @@
       setAussehenBild('');
       setKarteBild('');
       setInvRowCount(INV_MIN_ROWS);
+      shownRaw = shownData = null;
       skillProfs = normalizeSkillProfs();
       savingThrowProfs = normalizeSavingThrowProfs();
       document.getElementById('inspiration-box').classList.remove('active');
@@ -494,10 +580,16 @@
     }
 
     function save() {
+      if (refreshing) return;
       const id = ensureActiveSlot();
+      const raw = readSlotRaw(id);
+      if (shownData && raw !== null && raw !== shownRaw) takeStored(raw);
       const data = collectData();
       try {
-        if (id) writeSlot(id, data);
+        if (id) {
+          writeSlot(id, data);
+          rememberShown(readSlotRaw(id), data);
+        }
         syncActiveName(data.charaktername);
         saveWarned = false;
       } catch (err) {
@@ -509,8 +601,9 @@
     function load() {
       const id = getActiveSlotId();
       let data;
+      let saved;
       try {
-        const saved = readSlotRaw(id);
+        saved = readSlotRaw(id);
         if (!saved) return;
         data = JSON.parse(saved);
       } catch (err) {
@@ -518,6 +611,7 @@
         return;
       }
       applyData(data);
+      rememberShown(saved, collectData());
       shrinkLargeImagesAsync(id);
     }
 
@@ -791,6 +885,7 @@
       SLOT_PREFIX, SLOT_INDEX_KEY, SLOT_ACTIVE_KEY,
       readSlotRaw, writeSlot, getSlotIndex, setSlotIndex,
       getActiveSlotId, setActiveSlotId, renderSlotOptions, load,
+      typingField, takeStored,
     };
 
     /* Meldet eine lokale Änderung an das Sync-Modul. Ohne Anmeldung ist
