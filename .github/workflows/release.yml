@@ -2,6 +2,10 @@ name: Release
 
 on:
   push:
+    # main: nur bauen und Caches fuellen, nichts veroeffentlichen. Tags koennen
+    # nur Caches von main lesen, nicht die von frueheren Tags.
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -9,6 +13,10 @@ on:
       tag:
         description: 'Vorhandener Release-Tag (z. B. v1.0.0)'
         required: true
+
+env:
+  PUBLISH: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -19,9 +27,6 @@ permissions:
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: true
-
-env:
-  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   desktop:
@@ -35,6 +40,19 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
+      # Der Azure-Mirror liefert gelegentlich nur ~95 kB/s (dann 6-13 min statt 20 s).
+      - name: Runner-Image fuer apt-Cache bestimmen
+        if: matrix.platform == 'ubuntu-latest'
+        id: image
+        run: echo "key=apt-$ImageOS-$ImageVersion-v1" >> $GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        if: matrix.platform == 'ubuntu-latest'
+        id: apt
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.image.outputs.key }}
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,19 +64,34 @@ jobs:
 
       - name: Linux-Abhaengigkeiten (WebKitGTK)
         if: matrix.platform == 'ubuntu-latest'
+        env:
+          APT_CACHED: ${{ steps.apt.outputs.cache-hit }}
         run: |
+          if [ "$APT_CACHED" = true ] && sudo apt-get install -y --no-download ~/apt-debs/*.deb; then
+            exit 0
+          fi
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+          sudo apt-get install -y -o APT::Keep-Downloaded-Packages=true libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+          mkdir -p ~/apt-debs
+          cp /var/cache/apt/archives/*.deb ~/apt-debs/
+
+      - uses: actions/cache/save@v4
+        if: matrix.platform == 'ubuntu-latest' && github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.image.outputs.key }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: npm ci
         run: npm ci
 
       # Android nimmt Updates nur mit hoeherer Version an.
       - name: Version aus dem Tag uebernehmen
+        if: env.PUBLISH == 'true'
         shell: bash
         run: |
           node -e '
@@ -73,7 +106,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ env.TAG }}
+          # Ohne tagName baut die Action nur und legt kein Release an.
+          tagName: ${{ env.PUBLISH == 'true' && env.TAG || '' }}
           releaseName: 'D&D Charakterbogen ${{ env.TAG }}'
           releaseBody: 'Windows-Installer (.exe), Linux AppImage und Android-APK in den Assets.'
           releaseDraft: false
@@ -111,6 +145,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-java@v4
         with:
@@ -134,6 +169,7 @@ jobs:
 
       # Android nimmt Updates nur mit hoeherer Version an.
       - name: Version aus dem Tag uebernehmen
+        if: env.PUBLISH == 'true'
         shell: bash
         run: |
           node -e '
@@ -150,10 +186,10 @@ jobs:
 
       - name: Keystore vorbereiten (Secret oder Bootstrap)
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           ANDROID_DIR=src-tauri/gen/android
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
@@ -190,8 +226,30 @@ jobs:
           }
           EOF
 
+      - uses: actions/cache/restore@v4
+        id: gradle
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock') }}
+
+      - name: Gradle-Build-Cache aktivieren
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.caching=true" >> ~/.gradle/gradle.properties
+
       - name: APK bauen (arm64)
         run: npx tauri android build --apk --target aarch64
+
+      # Nur main speichert: diese Laeufe signieren ohne die echten Keystore-Secrets.
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
       - name: APK umbenennen
         run: |
@@ -206,6 +264,7 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
 
       - name: APKs an Release haengen
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" DnD-Charakterbogen-*-android.apk --clobber --repo "$GITHUB_REPOSITORY"
