@@ -2,6 +2,10 @@ name: Release
 
 on:
   push:
+    # main: nur bauen und Caches fuellen, nichts veroeffentlichen. Tags koennen
+    # nur Caches von main lesen, nicht die von frueheren Tags.
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,9 +15,18 @@ on:
         required: true
         default: 'v1.0.0'
 
+env:
+  PUBLISH: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: write
   checks: write
+
+# Tag-Push und manueller Start fuer denselben Tag liefen bisher doppelt.
+# Der neuere Lauf ersetzt den aelteren und laedt alle Assets neu hoch.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   desktop:
@@ -29,24 +42,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Der Azure-Mirror liefert gelegentlich nur ~95 kB/s (dann 6-13 min statt 20 s).
+      - name: Runner-Image fuer apt-Cache bestimmen
+        if: matrix.platform == 'ubuntu-latest'
+        id: image
+        run: echo "key=apt-$ImageOS-$ImageVersion-v1" >> $GITHUB_OUTPUT
+
+      - uses: actions/cache/restore@v4
+        if: matrix.platform == 'ubuntu-latest'
+        id: apt
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.image.outputs.key }}
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'ubuntu-latest' && 'x86_64-unknown-linux-gnu' || 'x86_64-pc-windows-msvc' }}
+      # Rust stable ist auf den GitHub-Runnern vorinstalliert.
+      - name: Rust-Version anzeigen
+        run: rustc --version
 
       - name: Linux-Abhaengigkeiten (WebKitGTK)
         if: matrix.platform == 'ubuntu-latest'
+        env:
+          APT_CACHED: ${{ steps.apt.outputs.cache-hit }}
         run: |
+          if [ "$APT_CACHED" = true ] && sudo apt-get install -y --no-download ~/apt-debs/*.deb; then
+            exit 0
+          fi
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+          sudo apt-get install -y -o APT::Keep-Downloaded-Packages=true libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+          mkdir -p ~/apt-debs
+          cp /var/cache/apt/archives/*.deb ~/apt-debs/
+
+      - uses: actions/cache/save@v4
+        if: matrix.platform == 'ubuntu-latest' && github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.image.outputs.key }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: npm ci
         run: npm ci
@@ -59,7 +99,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ inputs.tag || github.ref_name }}
+          # Ohne tagName baut die Action nur und legt kein Release an.
+          tagName: ${{ env.PUBLISH == 'true' && (inputs.tag || github.ref_name) || '' }}
           releaseName: 'D&D Charakterbogen ${{ github.ref_name }}'
           releaseBody: 'Windows-Installer (.exe), Linux AppImage und Android-APK in den Assets. Siehe Hinweise unten.'
           releaseDraft: false
@@ -86,25 +127,31 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      # Rust stable ist vorinstalliert; gebaut wird nur arm64.
+      - name: Rust-Target fuer Android
+        run: rustup target add aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Android SDK-Lizenzen + NDK installieren
+      # Das Runner-Image bringt NDK 27 LTS mit; nur ohne NDK 27 wird installiert.
+      - name: Android NDK 27 bereitstellen
         run: |
-          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-          yes | $SDKM --licenses >/dev/null
-          $SDKM --install "ndk;27.0.12077973" >/dev/null
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> $GITHUB_ENV
+          NDK=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -name '27.*' 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK" ]; then
+            SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+            yes | $SDKM --licenses >/dev/null
+            $SDKM --install "ndk;27.0.12077973" >/dev/null
+            NDK=$ANDROID_HOME/ndk/27.0.12077973
+          fi
+          echo "NDK_HOME=$NDK" >> $GITHUB_ENV
 
       - name: npm ci
         run: npm ci
@@ -113,20 +160,20 @@ jobs:
         run: npm run build:dist
 
       - name: Tauri Android initialisieren
-        run: npx tauri android init
+        run: npx tauri android init --skip-targets-install
 
       - name: Keystore vorbereiten (Secret oder Bootstrap)
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           ANDROID_DIR=src-tauri/gen/android
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > $ANDROID_DIR/keystore.jks
           else
-            echo "::warning::Keine ANDROID_KEYSTORE_* Secrets gesetzt - es wird ein Bootstrap-Keystore erzeugt (als Artifact hochgeladen)."
+            echo "::warning::Keine ANDROID_KEYSTORE_* Secrets gesetzt - es wird ein Bootstrap-Keystore erzeugt."
             keytool -genkeypair -v -keystore $ANDROID_DIR/keystore.jks -alias dnd -keyalg RSA -keysize 2048 -validity 10000 -storepass dndbootstrap -keypass dndbootstrap -dname "CN=DnD Charakterbogen, OU=DnD, O=DnD, L=Internet, C=DE"
           fi
           echo "keyAlias=${ANDROID_KEY_ALIAS:-dnd}" > $ANDROID_DIR/keystore.properties
@@ -160,16 +207,30 @@ jobs:
           }
           EOF
 
+      - uses: actions/cache/restore@v4
+        id: gradle
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock') }}
+
+      - name: Gradle-Build-Cache aktivieren
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.caching=true" >> ~/.gradle/gradle.properties
+
       - name: APK bauen (arm64)
         run: npx tauri android build --apk --target aarch64
 
-      - name: Keystore als Artifact sichern
-        if: env.ANDROID_KEYSTORE_BASE64 == ''
-        uses: actions/upload-artifact@v4
+      # Nur main speichert: diese Laeufe signieren ohne die echten Keystore-Secrets.
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
         with:
-          name: android-keystore
-          path: src-tauri/gen/android/keystore.jks
-          retention-days: 7
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
       - name: APK umbenennen
         run: |
@@ -185,11 +246,12 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
 
       - name: APKs an Release haengen
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG=${{ inputs.tag || github.ref_name }}
-          for i in 1 2 3 4 5 6; do
+          for i in $(seq 30); do
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
             echo "Release $TAG existiert noch nicht (Desktop-Job laeuft noch) - warte ..."
             sleep 20
@@ -206,7 +268,11 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Fertiges Binary statt "cargo install" (sonst ~2-3 min Kompilieren pro Release).
+      - name: cargo-audit installieren
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: cargo-audit@0.23.0
 
       - name: npm audit (Laufzeit-Abhaengigkeiten)
         run: npm audit --omit=dev || true

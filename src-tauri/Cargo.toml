@@ -18,7 +18,8 @@ serde_json = "1"
 
 [profile.release]
 opt-level = "s"
-lto = true
-codegen-units = 1
+# Ohne LTO: deutlich schnellere Release-Builds, App-Logik liegt in JS (Installer +1 %, APK +6 %).
+lto = "off"
+codegen-units = 16
 strip = true
 panic = "abort"
