@@ -96,11 +96,58 @@
   document.addEventListener('input', refreshHero);
   document.addEventListener('change', refreshHero);
 
+  /* Hinweis, solange der Bogen noch in einem anderen Tab offen ist: Beide Tabs speichern
+   * denselben Charakter und können sich gegenseitig überschreiben. Liest und speichert nichts. */
+  function watchOtherTabs() {
+    if (typeof BroadcastChannel !== 'function') return;
+    const channel = new BroadcastChannel('dnd-tabs');
+    const box = document.createElement('div');
+    box.className = 'tab-notice';
+    box.setAttribute('role', 'status');
+    document.body.appendChild(box);
+    let answered = false;
+    let dismissed = false;
+    let timer = 0;
+
+    function show(on) {
+      if (!on) dismissed = false;
+      const visible = on && !dismissed;
+      if (visible === box.classList.contains('visible')) return;
+      box.classList.toggle('visible', visible);
+      box.textContent = visible ? 'Der Charakterbogen ist noch in einem anderen Tab offen. Bitte schließe einen davon, sonst können Änderungen verloren gehen.' : '';
+      if (!visible) return;
+      const ok = document.createElement('button');
+      ok.type = 'button';
+      ok.textContent = 'Verstanden';
+      ok.onclick = () => { dismissed = true; show(true); };
+      box.appendChild(ok);
+    }
+
+    function check() {
+      answered = false;
+      channel.postMessage('hallo');
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (!answered) show(false); }, 1000);
+    }
+
+    channel.onmessage = (e) => {
+      if (e.data === 'tschuess') { check(); return; }
+      if (e.data === 'hallo') channel.postMessage('hier');
+      answered = true;
+      show(true);
+    };
+    window.addEventListener('pagehide', () => channel.postMessage('tschuess'));
+    window.addEventListener('pageshow', (e) => { if (e.persisted) check(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    check();
+  }
+
   function start() {
     document.body.dataset.page = '1';
     const first = document.querySelector('#nav > button.active');
     if (first) first.setAttribute('aria-current', 'page');
     refreshHero();
+    watchOtherTabs();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
