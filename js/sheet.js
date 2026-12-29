@@ -165,7 +165,10 @@
       });
 
       window.addEventListener('storage', (e) => {
-        if (e.key === SLOT_ACTIVE_KEY || e.key === null) {
+        // Anderer Tab hat den beschädigten Charakter wiederhergestellt: neu laden statt überschreiben.
+        const restored = e.key === SYNC_META_KEY && waitingSlot !== null
+          && waitingSlot === getActiveSlotId() && !isWaitingForCloud(waitingSlot);
+        if (e.key === SLOT_ACTIVE_KEY || e.key === null || restored) {
           resetForm();
           load();
           updateCalcs();
@@ -280,6 +283,66 @@
     function newSlotId() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
     function writeSlot(id, data) { localStorage.setItem(slotKeyOf(id), JSON.stringify(data)); }
 
+    /* ---- Beschädigte Charaktere --------------------------------------------
+     * Der unlesbare Text wandert in eine Sicherung, der Slot wird '{}' und sein
+     * Zeitstempel in den Sync-Metadaten wird '' ("wartet auf die Cloud"). Solange er
+     * wartet, lädt sync.js ihn nicht hoch, und jede Cloud-Version gilt als neuer.
+     * Das Präfix ist kürzer als SLOT_PREFIX, damit es auch bei vollem Speicher passt. */
+    const BACKUP_PREFIX = 'dndBad_';
+    const SYNC_META_KEY = 'dndCloudMeta';
+    let waitingSlot = null;   // Slot im Formular, der beim Laden auf die Cloud wartete
+    let untouchedForm = null; // Inhalt des leeren Formulars, solange nichts eingegeben wurde
+    let unrescued = null;     // Slot, dessen beschädigter Text noch nicht gesichert werden konnte
+
+    function isDamaged(raw) {
+      if (raw === null) return false;
+      try {
+        const d = JSON.parse(raw);
+        return !d || typeof d !== 'object' || Array.isArray(d);
+      } catch (e) { return true; }
+    }
+    /* Höchstens zwei je Charakter: die erste (meist die wertvollste) und die neueste. */
+    function backupKeysOf(id) { return [BACKUP_PREFIX + id, BACKUP_PREFIX + id + '~']; }
+    function removeBackups(id) { backupKeysOf(id).forEach(k => localStorage.removeItem(k)); }
+    function readSyncMeta() {
+      try { return JSON.parse(localStorage.getItem(SYNC_META_KEY)) || {}; } catch (e) { return {}; }
+    }
+    function isWaitingForCloud(id) { return (readSyncMeta().slots || {})[id] === ''; }
+
+    /* Liefert false, wenn der Slot beschädigt ist und nicht gesichert werden konnte;
+     * dann ist alles unverändert. */
+    function rescueDamagedSlot(id) {
+      const raw = readSlotRaw(id);
+      if (!isDamaged(raw)) return true;
+      const [first, latest] = backupKeysOf(id);
+      const kept = localStorage.getItem(first);
+      const key = kept === null || kept === raw ? first : latest;
+      const before = [key, SYNC_META_KEY].map(k => [k, localStorage.getItem(k)]);
+      try {
+        localStorage.removeItem(slotKeyOf(id)); // erst Platz schaffen
+        localStorage.setItem(key, raw);
+        writeSlot(id, {});
+        const meta = readSyncMeta();
+        meta.slots = meta.slots || {};
+        meta.slots[id] = '';
+        localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
+        return true;
+      } catch (e) {
+        localStorage.removeItem(key);
+        localStorage.setItem(slotKeyOf(id), raw);
+        before.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v); });
+        return false;
+      }
+    }
+
+    function reportDamage(id) {
+      const entry = getSlotIndex().find(s => s.id === id);
+      const name = entry && entry.name ? ' „' + entry.name + '“' : '';
+      setTimeout(() => alert('Die gespeicherten Daten des Charakters' + name + ' sind beschädigt und können nicht gelesen werden. '
+        + 'Der beschädigte Text bleibt als Sicherung in diesem Browser erhalten. '
+        + 'Liegt der Charakter in der Cloud, wird er von dort wiederhergestellt, sobald Anmeldung und Verbindung bestehen.'), 0);
+    }
+
      function hasActiveCharacter() {
        const raw = readSlotRaw(getActiveSlotId());
        if (!raw) return false;
@@ -384,6 +447,7 @@
       if (!window.confirm('Diesen Charakter wirklich löschen?')) return;
       const id = getActiveSlotId();
       localStorage.removeItem(slotKeyOf(id));
+      removeBackups(id);
       if (window.__cloudSync) window.__cloudSync.onLocalDelete(id);
       const rest = idx.filter(s => s.id !== id);
       setSlotIndex(rest);
@@ -461,7 +525,7 @@
       console.warn('Speichern fehlgeschlagen, Starte Rettungskaskade:', err && err.name);
       const versucheSchreiben = () => {
         try {
-          writeSlot(id, data);
+          writeActiveSlot(id, data);
           syncActiveName(data.charaktername);
           saveWarned = false;
           return true;
@@ -493,11 +557,27 @@
       return id;
     }
 
+    /* Beschädigten Text nie überschreiben, bevor er gesichert ist. */
+    function writeActiveSlot(id, data) {
+      if (unrescued === id) {
+        if (!rescueDamagedSlot(id)) throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        unrescued = null;
+      }
+      writeSlot(id, data);
+    }
+
     function save() {
       const id = ensureActiveSlot();
       const data = collectData();
+      if (waitingSlot === id && untouchedForm !== null) {
+        // Das leere Formular eines beschädigten Charakters ist keine Eingabe.
+        const form = JSON.stringify(data);
+        if (untouchedForm === '') untouchedForm = form;
+        if (untouchedForm === form) return;
+        untouchedForm = null;
+      }
       try {
-        if (id) writeSlot(id, data);
+        if (id) writeActiveSlot(id, data);
         syncActiveName(data.charaktername);
         saveWarned = false;
       } catch (err) {
@@ -508,16 +588,22 @@
 
     function load() {
       const id = getActiveSlotId();
-      let data;
-      try {
-        const saved = readSlotRaw(id);
-        if (!saved) return;
-        data = JSON.parse(saved);
-      } catch (err) {
-        console.warn('Gespeicherte Charakterdaten sind beschädigt und werden ignoriert:', err);
-        return;
+      waitingSlot = untouchedForm = unrescued = null;
+      const damaged = isDamaged(readSlotRaw(id));
+      if (damaged) {
+        console.warn('Gespeicherte Charakterdaten sind beschädigt.');
+        if (!rescueDamagedSlot(id)) unrescued = id;
+        reportDamage(id);
       }
-      applyData(data);
+      if (damaged || isWaitingForCloud(id)) {
+        waitingSlot = id;
+        // Der erste save() danach (aus updateCalcs) merkt sich das leere Formular.
+        if (damaged || readSlotRaw(id) === '{}') untouchedForm = '';
+        if (window.__cloudSync) window.__cloudSync.restoreFromCloud();
+      }
+      const saved = readSlotRaw(id);
+      if (!saved || unrescued === id) return;
+      applyData(JSON.parse(saved));
       shrinkLargeImagesAsync(id);
     }
 
@@ -791,6 +877,7 @@
       SLOT_PREFIX, SLOT_INDEX_KEY, SLOT_ACTIVE_KEY,
       readSlotRaw, writeSlot, getSlotIndex, setSlotIndex,
       getActiveSlotId, setActiveSlotId, renderSlotOptions, load,
+      rescueDamagedSlot, backupKeysOf, removeBackups,
     };
 
     /* Meldet eine lokale Änderung an das Sync-Modul. Ohne Anmeldung ist

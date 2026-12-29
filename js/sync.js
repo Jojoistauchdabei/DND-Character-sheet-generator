@@ -32,6 +32,9 @@
    * gleich blieb und kein anderer Upload laeuft. Nur im Speicher, nie speichern. */
   const DM = '#dm';
   const cloudState = new Map();
+  /* Beschädigte Slots, zu denen der letzte Pull keine Cloud-Zeile fand: einmal hochladen erlaubt. */
+  const absent = new Set();
+  let restoring = null;
 
   function readMeta() {
     try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch (e) { return {}; }
@@ -43,6 +46,8 @@
     m.slots[id] = iso;
     writeMeta(m);
   }
+  /* Slot war beschädigt (siehe sheet.js): erst nachsehen, was in der Cloud liegt. */
+  function isWaiting(id) { return (readMeta().slots || {})[id] === ''; }
   function markDmUpdated(iso) { const m = readMeta(); m.dm = iso; writeMeta(m); }
   function slotNameOf(raw) {
     try { return String((JSON.parse(raw) || {}).charaktername || ''); } catch (e) { return ''; }
@@ -223,9 +228,14 @@
     const pushSlot = async (id) => {
       const raw = L.readSlotRaw(id);
       if (raw === null || raw === undefined) return;
+      if (isWaiting(id) && !absent.delete(id)) {
+        failed.add(id);
+        restoreFromCloud();
+        return;
+      }
       let payload;
       try { payload = JSON.parse(raw); } catch (e) { return; }
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
+      if (!isDataObject(payload)) return; // beschädigt: nie als leeren Bogen hochladen
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
       const key = contentKey(safeName, payload);
       if (cloud(id).known === key) return;
@@ -259,6 +269,45 @@
     [...ownDeleteEcho.entries()].forEach(([id, ts]) => { if (now - ts > 20000) ownDeleteEcho.delete(id); });
   }
 
+  /* Cloud-Version ueber einen beschaedigten Slot schreiben. Was seitdem in den leeren Bogen
+   * getippt wurde, zieht in einen neuen Charakter um. Alles oder nichts (Speicher voll);
+   * reicht der Platz nicht, weicht die Sicherung, denn die Cloud-Version ist lesbar. */
+  function restoreSlot(row, idx, typed) {
+    const slotId = row.slot_id;
+    const old = L.readSlotRaw(slotId);
+    const nid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const write = () => {
+      try {
+        if (typed) L.writeSlot(nid, typed);
+        L.writeSlot(slotId, row.data);
+        markSlotUpdated(slotId, row.updated_at);
+        if (isWaiting(slotId)) throw new Error('Speicher voll');
+        return true;
+      } catch (e) {
+        localStorage.removeItem('dndChar_' + nid);
+        localStorage.removeItem('dndChar_' + slotId);
+        if (old !== null) localStorage.setItem('dndChar_' + slotId, old);
+        return false;
+      }
+    };
+    if (!write()) {
+      const backups = L.backupKeysOf(slotId).map(k => [k, localStorage.getItem(k)]);
+      L.removeBackups(slotId);
+      if (!write()) {
+        backups.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v); });
+        console.warn('Kein Speicherplatz, um den Charakter aus der Cloud wiederherzustellen.');
+        return false;
+      }
+    }
+    if (typed) {
+      idx.push({ id: nid, name: String(typed.charaktername || '') });
+      dirty.add(nid);
+      setTimeout(() => window.alert('Der beschädigte Charakter „' + (row.name || '(unbenannt)') + '“ wurde aus der Cloud wiederhergestellt. '
+        + 'Die Eingaben, die inzwischen gemacht wurden, stehen in einem eigenen Charakter in der Liste.'), 0);
+    }
+    return true;
+  }
+
   /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live).
    * sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand. */
   function adoptRemoteRow(row, sure) {
@@ -267,11 +316,20 @@
     if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
     const slotId = row.slot_id;
     const key = contentKey(row.name, row.data);
+    const rescued = !L.rescueDamagedSlot || L.rescueDamagedSlot(slotId);
+    const restore = !rescued || isWaiting(slotId);
     forget(slotId);
     const iso = row.updated_at || '';
     let touched = false;
     let indexChanged = false;
     const idx = L.getSlotIndex();
+    if (restore) {
+      const raw = L.readSlotRaw(slotId);
+      const typed = rescued && raw && raw !== '{}' && localKey(slotId) !== key ? JSON.parse(raw) : null;
+      absent.delete(slotId);
+      if (!restoreSlot(row, idx, typed)) return { touched: false, indexChanged: false };
+      indexChanged = !!typed;
+    }
     const entry = idx.find(s => s.id === slotId);
     if (!entry) {
       idx.push({ id: slotId, name: String(row.name || '') });
@@ -281,9 +339,11 @@
       indexChanged = true;
     }
     const metaIso = (readMeta().slots || {})[slotId] || '';
-    if (!iso || new Date(iso) > new Date(metaIso || 0)) {
-      L.writeSlot(slotId, row.data);
-      markSlotUpdated(slotId, iso);
+    if (restore || !iso || new Date(iso) > new Date(metaIso || 0)) {
+      if (!restore) {
+        L.writeSlot(slotId, row.data);
+        markSlotUpdated(slotId, iso);
+      }
       if (sure) cloud(slotId).known = key; else dirty.add(slotId);
       if (slotId === L.getActiveSlotId()) touched = true;
     } else {
@@ -306,6 +366,7 @@
     const rest = idx.filter(s => s.id !== slotId);
     if (rest.length === idx.length) return;
     try { localStorage.removeItem(L.slotKeyOf ? L.slotKeyOf(slotId) : 'dndChar_' + slotId); } catch (e) {}
+    if (L.removeBackups) L.removeBackups(slotId);
     const m = readMeta();
     if (m.slots) { delete m.slots[slotId]; writeMeta(m); }
     const wasActive = L.getActiveSlotId() === slotId;
@@ -434,9 +495,18 @@
       remoteIds.add(row.slot_id);
       const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
       if (r.touched) activeTouched = true;
+      if (isWaiting(row.slot_id)) dirty.delete(row.slot_id); // nicht wiederherstellbar: kein Dauerversuch
     });
 
-    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) { forget(s.id); dirty.add(s.id); } });
+    L.getSlotIndex().forEach(s => {
+      if (remoteIds.has(s.id)) return;
+      forget(s.id);
+      if (isWaiting(s.id)) {
+        if (L.readSlotRaw(s.id) === '{}') return; // leer wegen Beschädigung: nicht hochladen
+        absent.add(s.id);
+      }
+      dirty.add(s.id);
+    });
     const idx = L.getSlotIndex();
     if (!L.getActiveSlotId() && idx.length > 0) {
       L.setActiveSlotId(idx[0].id);
@@ -474,6 +544,14 @@
     if ([...dirty].length || dmDirty) schedulePush();
   }
 
+  /* Pull wiederholen, um beschädigte Slots wiederherzustellen (Slot-Wechsel, Eingabe, online). */
+  function restoreFromCloud() {
+    if (!user || restoring) return;
+    const run = restoring = pullMerge()
+      .catch(e => { console.warn('Wiederherstellen aus der Cloud fehlgeschlagen:', (e && e.message) || e); })
+      .then(() => { if (restoring === run) restoring = null; });
+  }
+
   async function startSync(u) {
     if (user) return;
     user = u;
@@ -490,6 +568,8 @@
     flushing = null;
     nextPushAt = 0;
     dirty.clear();
+    absent.clear();
+    restoring = null;
     dmDirty = false;
     cloudState.forEach((c, id) => forget(id));
     ownEcho.clear();
@@ -505,6 +585,7 @@
       dirty.add(id);
       schedulePush();
     },
+    restoreFromCloud,
     onLocalDelete(id) {
       if (!user || !isValidSlotId(id)) return;
       dirty.delete(id);
@@ -538,5 +619,8 @@
     else updateAuthUI();
   }).catch(() => updateAuthUI());
 
-  window.addEventListener('online', () => { if (user && (flushing || dirty.size || dmDirty)) schedulePush(); });
+  window.addEventListener('online', () => {
+    if (L.getSlotIndex().some(s => isWaiting(s.id))) restoreFromCloud();
+    if (user && (flushing || dirty.size || dmDirty)) schedulePush();
+  });
 })();
