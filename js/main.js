@@ -1,5 +1,5 @@
-/* main – aus index.html ausgelagert, Verhalten unveraendert. */
-    init();
+/* Start: Bogen aufbauen, Service Worker anmelden, pdf-lib vorladen. */
+init();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

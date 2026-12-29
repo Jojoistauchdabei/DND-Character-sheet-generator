@@ -17,6 +17,6 @@ exception
   when duplicate_object then null;
 end $$;
 
--- Sicherstellen, dass bestatigte Rows genug Felder fuer DELETE-Events haben
+-- Realtime filtert DELETE-Ereignisse nur mit voller Replica Identity nach user_id.
 alter table public.sheets replica identity full;
 alter table public.dm_state replica identity full;

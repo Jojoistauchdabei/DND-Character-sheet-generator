@@ -1,6 +1,6 @@
 -- ============================================================
 -- D&D Charakterbogen – Supabase Schema
--- Einfuehren im Supabase-Dashboard: SQL Editor -> New query
+-- Ausfuehren im Supabase-Dashboard: SQL Editor -> New query
 -- diesen kompletten Inhalt einfuegen -> Run
 -- ============================================================
 
@@ -11,7 +11,6 @@ create extension if not exists moddatetime with schema extensions;
 -- Charakter-Slots (ein Charakterbogen pro Zeile, Inhalt als JSONB)
 -- ------------------------------------------------------------
 create table if not exists public.sheets (
-  id         uuid not null default gen_random_uuid(),
   user_id    uuid not null default auth.uid(),
   slot_id    text not null,
   name       text not null default '',
@@ -19,6 +18,16 @@ create table if not exists public.sheets (
   updated_at timestamptz not null default now(),
   primary key (user_id, slot_id)
 );
+
+-- Wird ein Konto geloescht, verschwinden seine Daten mit. "not valid", damit Zeilen
+-- bereits geloeschter Konten das Anlegen nicht verhindern.
+do $$
+begin
+  alter table public.sheets
+    add constraint sheets_user_fk foreign key (user_id) references auth.users (id) on delete cascade not valid;
+exception
+  when duplicate_object then null;
+end $$;
 
 -- Härten: slot_id begrenzen/formatieren (idempotent für Bestands-DBs)
 do $$
@@ -39,6 +48,18 @@ create table if not exists public.dm_state (
   updated_at timestamptz not null default now()
 );
 
+do $$
+begin
+  alter table public.dm_state
+    add constraint dm_state_user_fk foreign key (user_id) references auth.users (id) on delete cascade not valid;
+exception
+  when duplicate_object then null;
+end $$;
+
+-- Neue Supabase-Projekte geben Tabellen nicht mehr von selbst fuer die API frei.
+grant select, insert, update, delete on public.sheets, public.dm_state to authenticated;
+grant select on public.sheets, public.dm_state to service_role;
+
 -- ------------------------------------------------------------
 -- Row Level Security: Jeder User sieht NUR seine eigenen Daten
 -- ------------------------------------------------------------
@@ -54,7 +75,6 @@ create policy "own sheets" on public.sheets
 create policy "own dm state" on public.dm_state
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
--- updated_at bei UPDATE automatisch setzen
 drop trigger if exists sheets_moddatetime   on public.sheets;
 drop trigger if exists dm_state_moddatetime on public.dm_state;
 

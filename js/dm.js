@@ -1,52 +1,20 @@
-/* dm – aus index.html ausgelagert, Verhalten unveraendert. */
-    /* ================= DUNGEON MASTER MODUL ================= */
-    let dmInitDone = false;
-    let currentDie = 20;
+/* DM-Modus: Würfel, Charakter-Assistent, Bestiarium, Arsenal, Kampfplaner und Wiki. */
     const DICE_TYPES = [4, 6, 8, 10, 12, 20, 100];
-    let diceHistory = [];
 
-    const CREATURES = [
-      { id:'goblin', name:'Goblin', emoji:'👺', cr:'1/4', xp:50, hp:7, ac:15, speed:'9m', str:8, dex:14, con:10, desc:'Kleiner, gemeiner Humanoid. Liebt Hinterhalte, hasst Tageslicht.', trait:'Nimble Flucht: Kann sich als Bonusaktion verstecken.' },
-      { id:'ork', name:'Ork', emoji:'👹', cr:'1/2', xp:100, hp:15, ac:13, speed:'9m', str:16, dex:12, con:16, desc:'Brutaler Krieger mit Kriegsaxt. Kämpft bis zum Tod.', trait:'Aggressiv: Bonusaktion Bewegung auf Gegner zu.' },
-      { id:'skelett', name:'Skelett', emoji:'💀', cr:'1/4', xp:50, hp:13, ac:13, speed:'9m', str:10, dex:14, con:15, desc:'Untoter Diener dunkler Magie. Immun gegen Gift.', trait:'Anfälligkeit für Wucht-Schaden.' },
-      { id:'wolf', name:'Düsterwolf', emoji:'🐺', cr:'1', xp:200, hp:22, ac:14, speed:'15m', str:17, dex:15, con:15, desc:'Rudeljäger mit Rudeltaktik (Vorteil bei Verbündeten).', trait:'Umreißen: SG 13 Stärke oder liegend.' },
-      { id:'eulenbaer', name:'Eulenbär', emoji:'🦉', cr:'3', xp:700, hp:59, ac:13, speed:'12m', str:20, dex:12, con:17, desc:'Brüllende Bestie aus Feder und Fell. Sehr territorial.', trait:'Multiangriff: Schnabel + Klauen.' },
-      { id:'mimik', name:'Mimik', emoji:'📦', cr:'2', xp:450, hp:58, ac:12, speed:'4,5m', str:17, dex:12, con:15, desc:'Verwandelt sich in Truhen. Klebt Opfer fest.', trait:'Klebrig + Scheingestalt.' },
-      { id:'troll', name:'Troll', emoji:'🧌', cr:'5', xp:1800, hp:84, ac:15, speed:'9m', str:18, dex:13, con:20, desc:'Regeneriert 10 TP/Runde. Nur Feuer & Säure stoppen ihn.', trait:'Regeneration + Multiangriff.' },
-      { id:'jungdrache', name:'Junger Roter Drache', emoji:'🐲', cr:'10', xp:5900, hp:178, ac:18, speed:'12m, fliegend 24m', str:23, dex:14, con:21, desc:'Feuerodem (16W6, SG 17). Boss für Stufe 5-8.', trait:'Feuerodem + Furchterregende Präsenz.' },
-      { id:'beholder', name:'Betrachter', emoji:'👁️', cr:'13', xp:10000, hp:180, ac:18, speed:'schwebend 6m', str:10, dex:14, con:18, desc:'Zentralauge = Antimagie. 10 Augenstrahlen.', trait:'Augenstrahlen: Desintegration, Tod u.v.m.' },
-      { id:'schleim', name:'Gallertwürfel', emoji:'🟩', cr:'2', xp:450, hp:84, ac:6, speed:'4,5m', str:14, dex:6, con:20, desc:'Unsichtbar in Gängen. Verschlingt alles.', trait:'Verschlingen + Betäubender Schlag.' },
-      { id:'bandit', name:'Banditenhauptmann', emoji:'🥷', cr:'2', xp:450, hp:65, ac:15, speed:'9m', str:15, dex:16, con:14, desc:'Anführer mit Multiangriff & Parieren.', trait:'Parieren (+2 RK als Reaktion).' },
-      { id:'geist', name:'Gespenst', emoji:'👻', cr:'4', xp:1100, hp:45, ac:11, speed:'fliegend 15m', str:7, dex:13, con:10, desc:'Besessenheit + Horrifying Visage (Altern).', trait:'Ätherisch: Resistenz nicht-magisch.' },
-    ];
-    const ITEMS = [
-      { id:'langschwert', name:'Langschwert +1', emoji:'🗡️', rarity:'Selten', type:'Waffe', desc:'+1 Angriff & Schaden. 1W8+1 (1W10+1 zweihändig) Hieb.', price:'500 GM' },
-      { id:'feuerballstab', name:'Stab des Feuerballs', emoji:'🔥', rarity:'Sehr selten', type:'Stab', desc:'Wirkt Feuerball (8W6, SG 15). 7 Ladungen, regeneriert 1W6+1.', price:'2500 GM' },
-      { id:'heiltrank', name:'Heiltrank (Superior)', emoji:'🧪', rarity:'Selten', type:'Verbrauch', desc:'Heilt 8W4+8 TP als Aktion. Muss getrunken werden.', price:'450 GM' },
-      { id:'kettenhemd', name:'Mithril-Kettenhemd', emoji:'⛓️', rarity:'Ungewöhnlich', type:'Rüstung', desc:'RK 13+DEX (max 2). Kein Nachteil auf Heimlichkeit, kein Stärkebedarf.', price:'800 GM' },
-      { id:'umhang', name:'Umhang der Elfen', emoji:'🧥', rarity:'Ungewöhnlich', type:'Wundersam', desc:'Vorteil auf Heimlichkeit. Kapuze = fast unsichtbar.', price:'600 GM' },
-      { id:'bagholding', name:'Beutel des Haltens', emoji:'🎒', rarity:'Ungewöhnlich', type:'Wundersam', desc:'250 kg / 2m³ innen, nur 7 kg außen. Atmen beachten!', price:'700 GM' },
-      { id:'bogen', name:'Oathbow (Schwurbogen)', emoji:'🏹', rarity:'Legendär', type:'Waffe', desc:'1W8+3, Schwurfeind: 3W6 extra. Einmal pro Tag.', price:'unbezahlbar' },
-      { id:'amulett', name:'Amulett der Gesundheit', emoji:'📿', rarity:'Selten', type:'Wundersam', desc:'Konstitution = 19 (solange getragen).', price:'1200 GM' },
-      { id:'stiefel', name:'Stiefel der Geschwindigkeit', emoji:'🥾', rarity:'Selten', type:'Wundersam', desc:'Bonusaktion: doppelte Bewegung, Gelegenheitsangriffe mit Nachteil.', price:'900 GM' },
-      { id:'ring', name:'Ring des Schutzes', emoji:'💍', rarity:'Selten', type:'Ring', desc:'+1 RK und +1 auf alle Rettungswürfe. Einstimmung.', price:'1500 GM' },
-      { id:'teppich', name:'Fliegender Teppich', emoji:'🧞', rarity:'Sehr selten', type:'Wundersam', desc:'Fliegt 9m, trägt bis 400 kg. Spricht Befehlswort.', price:'4000 GM' },
-      { id:'wuerfel', name:'Würfel der Macht', emoji:'🎲', rarity:'Legendär', type:'Artefakt', desc:'Einmal pro Tag einen Wurf wiederholen. DM-Laune inklusive.', price:'???' },
-    ];
     const WIKI = {
-      goblin:{t:'Goblin',img:'👺',body:'Kleine Humanoide (HG 1/4, 50 XP). RK 15, TP 7. Meister des Hinterhalts. <b>Schwäche:</b> Sonnenlicht-Empfindlichkeit in manchen Settings.',links:['ork','heiltrank']},
-      ork:{t:'Ork',img:'👹',body:'HG 1/2, 100 XP. RK 13, TP 15. Aggressiv: darf sich als Bonusaktion auf Feinde zubewegen.',links:['goblin','langschwert']},
-      eulenbaer:{t:'Eulenbär',img:'🦉',body:'HG 3, 700 XP. RK 13, TP 59. Multiangriff Schnabel (1W10+5) + Klauen (2W6+5).',links:['troll','wolf']},
-      troll:{t:'Troll',img:'🧌',body:'HG 5, 1800 XP. Regeneriert 10 TP pro Runde. Wird nur durch <b>Feuer</b> oder <b>Säure</b> dauerhaft getötet.',links:['jungdrache','feuerballstab']},
-      jungdrache:{t:'Junger Roter Drache',img:'🐲',body:'HG 10, 5900 XP. Feuerodem 16W6 (SG 17 GES). Fliegt 24m. Ideal als Akt-Boss.',links:['beholder','feuerballstab']},
-      beholder:{t:'Betrachter',img:'👁️',body:'HG 13, 10000 XP. Antimagie-Kegel + 10 Augenstrahlen (Desintegration, Todesstrahl...).',links:['geist','jungdrache']},
-      geist:{t:'Gespenst',img:'👻',body:'HG 4, 1100 XP. Kann besetzen, altert Opfer mit Horror-Blick. Resistenz gegen nicht-magische Waffen.',links:['skelett','bewusstlos']},
-      skelett:{t:'Skelett',img:'💀',body:'HG 1/4. Immun gegen Gift & Erschöpfung. Anfällig für Wuchtschaden.',links:['geist','vergiftet']},
-      wolf:{t:'Düsterwolf',img:'🐺',body:'HG 1, 200 XP. RK 14, TP 22. Rudeltaktik: <b>Vorteil</b> wenn Verbündeter nah ist. Kann umreißen (SG 13 STR).',links:['goblin','vorteil','liegend']},
-      mimik:{t:'Mimik',img:'📦',body:'HG 2, 450 XP. RK 12, TP 58. Tarnt sich als Truhe. Klebt Opfer fest (Entkommen SG 13).',links:['schleim','festgehalten']},
-      schleim:{t:'Gallertwürfel',img:'🟩',body:'HG 2, 450 XP. RK 6, TP 84. Fast unsichtbar in Gängen. Verschlingt und betäubt Opfer.',links:['mimik','betaeubt']},
-      bandit:{t:'Banditenhauptmann',img:'🥷',body:'HG 2, 450 XP. RK 15, TP 65. Multiangriff + Parieren (+2 RK als Reaktion).',links:['ork','langschwert']},
-      langschwert:{t:'Langschwert +1',img:'🗡️',body:'Magische Waffe (selten). +1 auf Angriff & Schaden. 1W8+1 Hieb, versatil 1W10+1.',links:['bogen','angriffswurf']},
+      goblin:{t:'Goblin',img:'👺',body:'Kleine Humanoide. Meister des Hinterhalts: Flinke Flucht erlaubt Verstecken oder Rückzug als Bonusaktion.',links:['ork','heiltrank']},
+      ork:{t:'Ork',img:'👹',body:'Aggressiv: darf sich als Bonusaktion auf Feinde zubewegen.',links:['goblin','langschwert']},
+      eulenbaer:{t:'Eulenbär',img:'🦉',body:'Multiangriff Schnabel (1W10+5) + Klauen (2W8+5).',links:['troll','wolf']},
+      troll:{t:'Troll',img:'🧌',body:'Regeneriert 10 TP pro Runde. Wird nur durch <b>Feuer</b> oder <b>Säure</b> dauerhaft getötet.',links:['jungdrache','feuerballstab']},
+      jungdrache:{t:'Junger Roter Drache',img:'🐲',body:'Feuerodem 16W6 (SG 17 GES). Fliegt 24 m. Ideal als Akt-Boss.',links:['beholder','feuerballstab']},
+      beholder:{t:'Betrachter',img:'👁️',body:'Antimagie-Kegel + 10 Augenstrahlen (Desintegration, Todesstrahl …).',links:['geist','jungdrache']},
+      geist:{t:'Gespenst',img:'👻',body:'Kann besetzen, altert Opfer mit Horror-Blick. Resistenz gegen nicht-magische Waffen.',links:['skelett','bewusstlos']},
+      skelett:{t:'Skelett',img:'💀',body:'Immun gegen Gift & Erschöpfung. Anfällig für Wuchtschaden.',links:['geist','vergiftet']},
+      wolf:{t:'Düsterwolf',img:'🐺',body:'Rudeltaktik: <b>Vorteil</b>, wenn ein Verbündeter nah am Ziel ist. Kann umreißen (SG 13 STR).',links:['goblin','vorteil','liegend']},
+      mimik:{t:'Mimik',img:'📦',body:'Tarnt sich als Truhe. Klebt Opfer fest (Entkommen SG 13).',links:['schleim','festgehalten']},
+      schleim:{t:'Gallertwürfel',img:'🟩',body:'Fast unsichtbar in Gängen. Verschlungene Opfer sind zurückgehalten, ersticken und nehmen Säureschaden.',links:['mimik','zurueckgehalten']},
+      bandit:{t:'Banditenhauptmann',img:'🥷',body:'Multiangriff + Parieren (+2 RK als Reaktion).',links:['ork','langschwert']},
+      langschwert:{t:'Langschwert +1',img:'🗡️',body:'Magische Waffe. +1 auf Angriff & Schaden. 1W8+1 Hieb, vielseitig 1W10+1.',links:['bogen','angriffswurf']},
       feuerballstab:{t:'Stab des Feuerballs',img:'🔥',body:'7 Ladungen. Feuerball 8W6, SG 15. Regeneriert 1W6+1 bei Morgengrauen.',links:['jungdrache','zaubern']},
       heiltrank:{t:'Heiltrank',img:'🧪',body:'Superior: 8W4+8 TP. Aktion zum Trinken oder Verabreichen.',links:['amulett','lange-rast']},
       amulett:{t:'Amulett der Gesundheit',img:'📿',body:'Setzt KON auf 19 solange getragen. Braucht Einstimmung.',links:['heiltrank','konstitution']},
@@ -54,10 +22,10 @@
       umhang:{t:'Umhang der Elfen',img:'🧥',body:'Vorteil auf Heimlichkeit. In Schatten fast unsichtbar.',links:['stiefel','heimlichkeit']},
       kettenhemd:{t:'Mithril-Kettenhemd',img:'⛓️',body:'RK 13 + GES (max 2). Kein Nachteil auf Heimlichkeit, keine Stärke-Voraussetzung.',links:['langschwert','ruestungsklasse']},
       bagholding:{t:'Beutel des Haltens',img:'🎒',body:'Hält 250 kg / 2 m³, wiegt außen nur 7 kg. <b>Achtung:</b> Lebewesen ersticken darin.',links:['teppich','wuerfel']},
-      bogen:{t:'Schwurbogen (Oathbow)',img:'🏹',body:'Legendär. 1W8+3. Schwurfeind erhält +3W6 Schaden. Einmal pro Tag Schwur.',links:['langschwert','angriffswurf']},
+      bogen:{t:'Schwurbogen (Oathbow)',img:'🏹',body:'1W8 Schaden. Gegen den Schwurfeind Vorteil und +3W6 Schaden. Der Schwur endet, wenn er fällt oder nach 7 Tagen.',links:['langschwert','angriffswurf']},
       stiefel:{t:'Stiefel der Geschwindigkeit',img:'🥾',body:'Bonusaktion: Bewegung verdoppelt, Gelegenheitsangriffe gegen dich mit Nachteil.',links:['umhang','gelegenheit']},
-      teppich:{t:'Fliegender Teppich',img:'🧞',body:'Fliegt 9 m, trägt bis 400 kg. Folgt per Befehlswort. Sehr selten.',links:['bagholding','initiative']},
-      wuerfel:{t:'Würfel der Macht',img:'🎲',body:'Artefakt (legendär). Einmal pro Tag einen Wurf wiederholen. DM-Laune inklusive.',links:['vorteil','bagholding']},
+      teppich:{t:'Fliegender Teppich',img:'🧞',body:'Fliegt 9 m, trägt bis 400 kg. Folgt per Befehlswort.',links:['bagholding','initiative']},
+      wuerfel:{t:'Würfel der Macht',img:'🎲',body:'Einmal pro Tag einen Wurf wiederholen. DM-Laune inklusive.',links:['vorteil','bagholding']},
       staerke:{t:'Stärke (STR)',img:'💪',body:'Misst Körperkraft. Mod = (Wert-10)/2. Wichtig für <b>Athletik</b>, Nahkampf und Traglast.',links:['athletik','angriffswurf']},
       geschicklichkeit:{t:'Geschicklichkeit (GES)',img:'🤸',body:'Misst Flinkheit. Wichtig für RK, Initiative, Heimlichkeit und Fernkampf.',links:['initiative','ruestungsklasse']},
       konstitution:{t:'Konstitution (KON)',img:'❤️',body:'Misst Zähigkeit. Bestimmt TP pro Stufe und KON-Rettungswürfe (Konzentration).',links:['trefferpunkte','konzentration']},
@@ -120,7 +88,7 @@
       druide:{t:'Druide',img:'🌿',body:'W8 TP. Wildgestalt (Tierform), Naturmagie (WEI). Spricht Druidisch.',links:['waldlaeufer','naturkunde']},
       kaempfer:{t:'Kämpfer',img:'⚔️',body:'W10 TP. Kampfstil, Taktischer Geist, Extra-Angriffe. Vielseitigster Krieger.',links:['barbar','paladin']},
       moench:{t:'Mönch',img:'🥋',body:'W8 TP. Ki-Punkte: Flurry, Stunning Strike, unbewaffnet stark. Hohe Mobilität.',links:['schurke','geschicklichkeit']},
-      paladin:{t:'Paladin',img:'🛡️',body:'W10 TP. Göttlicher Schmied (Smite), Aura, Heilung. Eid + CHA-Zauber.',links:['kleriker','kaempfer']},
+      paladin:{t:'Paladin',img:'🛡️',body:'W10 TP. Göttliches Niederstrecken (Smite), Aura, Heilung. Eid + CHA-Zauber.',links:['kleriker','kaempfer']},
       waldlaeufer:{t:'Waldläufer',img:'🏹',body:'W10 TP. Lieblingsfeind, Jägerzauber, Wildnis-Experte. Bogen oder zwei Waffen.',links:['druide','ueberlebenskunst']},
       schurke:{t:'Schurke',img:'🗡️',body:'W8 TP. Hinterhältiger Angriff (+Schaden mit Vorteil), Expertise, Gauner-Talente.',links:['barde','heimlichkeit']},
       zauberer:{t:'Zauberer (Sorcerer)',img:'🌟',body:'W6 TP. Angeborene Magie (CHA), Zauberpunkte + Metamagie. Wenige Zauber, flexibel.',links:['magier','hexenmeister']},
@@ -136,155 +104,158 @@
       teuflingsblut:{t:'Teuflingsblut (Tiefling)',img:'😈',body:'+2 CHA, +1 INT. Höllenresistenz (Feuer), Thaumaturgie, Dunkelsicht. Dramatisch.',links:['hexenmeister','mensch']},
       drachenkind:{t:'Drachenkind',img:'🐲',body:'+2 STR, +1 CHA. Odemwaffe (Element nach Drache) + Schadensresistenz. Stolz.',links:['halbork','jungdrache']},
     };
-    function readDmHP(){
+    function readDmHP() {
       try {
-        const v = JSON.parse(localStorage.getItem('dndDM_HP') || '{}');
+        const v = JSON.parse(localStorage.getItem('dndDM_HP'));
         return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-      } catch(e){ return {}; }
+      } catch (e) { return {}; }
     }
     let dmHP = readDmHP();
-    function saveDmHP(){
-      try{ localStorage.setItem('dndDM_HP', JSON.stringify(dmHP)); }catch(e){}
+
+    function saveDmHP() {
+      try {
+        localStorage.setItem('dndDM_HP', JSON.stringify(dmHP));
+      } catch (e) {
+        uiToast('Die Trefferpunkte konnten nicht gespeichert werden, der Speicher ist voll.', 'error');
+        return;
+      }
       if (window.__cloudSync) window.__cloudSync.saveDmState();
     }
-     function hpOf(id, max){ if(dmHP[id]==null || dmHP[id] > max || dmHP[id] < 0) dmHP[id]=max; return dmHP[id]; }
-    function dmgHeal(id, max, delta){
-      let cur = hpOf(id, max);
-      cur = Math.max(0, Math.min(max, cur + delta));
-      dmHP[id]=cur; saveDmHP();
-      renderCreatures();
+    function hpOf(id, max) {
+      const hp = dmHP[id];
+      return hp >= 0 && hp <= max ? hp : max;
     }
-    function resetAllHp(){
-      dmHP={}; saveDmHP();
+    function dmgHeal(id, max, delta) {
+      dmHP[id] = Math.max(0, Math.min(max, hpOf(id, max) + delta));
+      saveDmHP();
+      const call = document.activeElement.getAttribute('onclick');
       renderCreatures();
+      const again = [...document.querySelectorAll('#creatureList button')].find(b => b.getAttribute('onclick') === call);
+      if (again) again.focus();
     }
+    function resetAllHp() {
+      const before = dmHP;
+      dmHP = {};
+      saveDmHP();
+      renderCreatures();
+      uiToast('Alle Trefferpunkte sind wieder voll.', 'success', { action: 'Rückgängig', onAction: () => { dmHP = before; saveDmHP(); renderCreatures(); } });
+    }
+
+    const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     /* ---- Reiter ---- */
-    const DM_TABS = ['dmDice','dmCreator','dmCreatures','dmItems','dmFight','dmWiki'];
+    const DM_TABS = ['dmDice', 'dmCreator', 'dmCreatures', 'dmItems', 'dmFight', 'dmWiki'];
     let dmTab = 'dmDice';
-    function showDMTab(id, remember){
-      if(DM_TABS.indexOf(id) < 0) id = 'dmDice';
-      dmTab = id;
-      document.querySelectorAll('#pageDM .dm-tab').forEach(b => b.classList.toggle('active', b.dataset.dmtab === id));
-      document.querySelectorAll('#pageDM .dm-panel').forEach(p => p.classList.toggle('active', p.id === id));
-      if(id === 'dmDice') threeInitDice();
-      if(remember !== false) { try { localStorage.setItem('dndDM_Tab', id); } catch(e){} }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    function showDMTab(id) {
+      dmTab = DM_TABS.includes(id) ? id : 'dmDice';
+      document.querySelectorAll('#pageDM .dm-tab').forEach(b => {
+        const on = b.dataset.dmtab === dmTab;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+        if (on && b.parentElement.scrollWidth > b.parentElement.clientWidth) b.scrollIntoView({ block: 'nearest', inline: 'center' });
+      });
+      document.querySelectorAll('#pageDM .dm-panel').forEach(p => p.classList.toggle('active', p.id === dmTab));
+      if (dmTab === 'dmDice') threeInitDice();
+      if (dmTab === 'dmFight') loadPartyFromSlots();
+      try { localStorage.setItem('dndDM_Tab', dmTab); } catch (e) { /* nur Komfort */ }
+      window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
     }
-    function bindDMTabs(){
+    function bindDMTabs() {
       document.querySelectorAll('#pageDM .dm-tab').forEach(b => { b.onclick = () => showDMTab(b.dataset.dmtab); });
+      document.getElementById('dmTabs').onkeydown = (e) => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = DM_TABS[(DM_TABS.indexOf(dmTab) + step + DM_TABS.length) % DM_TABS.length];
+        showDMTab(next);
+        document.querySelector(`#dmTabs [data-dmtab="${next}"]`).focus();
+      };
     }
 
-    /* ---- 3D Würfel (korrekte Polyeder-Formen) ---- */
-    const DICE_SHAPE = { 4:'d4', 6:'d6', 8:'d8', 10:'d10', 12:'d12', 20:'d20', 100:'d100' };
-    const DICE_GLYPH = { 4:'▲', 6:'■', 8:'◆', 10:'⬠', 12:'⬟', 20:'⬢', 100:'%' };
-    function buildDiceCube(sides, result){
-      const cube = document.getElementById('diceCube');
-      if(!cube) return;
-      cube.innerHTML='';
-      const shape = DICE_SHAPE[sides] || 'd20';
-      const d = document.createElement('div');
-      d.className = 'dice-shape ' + shape;
-      const label = result != null ? result : (sides === 100 ? '00' : sides);
-      d.innerHTML = `<span>${label}</span><small>W${sides}</small>`;
-      // Dreieck-Formen: Zahl optisch zentrieren
-      if (shape === 'd4') d.querySelector('span').style.marginTop = '34px';
-      cube.appendChild(d);
+    /* ---- Würfel: Auswahl, Wurf und flache Ansicht ohne WebGL ---- */
+    const DICE_GLYPH = { 4: '▲', 6: '■', 8: '◆', 10: '⬠', 12: '⬟', 20: '⬢', 100: '%' };
+    let currentDie = 20;
+    let rollTimer = null;
+
+    function buildDiceCube(sides, label) {
+      document.getElementById('diceCube').innerHTML =
+        `<div class="dice-shape d${sides}"><span>${label}</span><small>W${sides}</small></div>`;
     }
-    function renderDiceSelect(){
-      const box=document.getElementById('diceSelect');
-      if(!box) return;
-      box.innerHTML='';
-      DICE_TYPES.forEach(d=>{
-        const b=document.createElement('button');
-        b.type='button';
-        b.textContent=`${DICE_GLYPH[d]||''} W${d}`;
-        if(d===currentDie) b.classList.add('picked');
-        else b.classList.add('inactive');
-        b.onclick=()=>{ currentDie=d; document.getElementById('diceLabel').textContent='W'+d; buildDiceCube(d, null); threeSetDie(d); renderDiceSelect(); };
+    function renderDiceSelect() {
+      const box = document.getElementById('diceSelect');
+      box.innerHTML = '';
+      DICE_TYPES.forEach(d => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = `${DICE_GLYPH[d]} W${d}`;
+        b.className = d === currentDie ? 'picked' : 'inactive';
+        b.setAttribute('aria-pressed', String(d === currentDie));
+        b.onclick = () => { selectDie(d); box.children[DICE_TYPES.indexOf(d)].focus(); };
         box.appendChild(b);
       });
     }
-    function pushDiceLog(text){
-      const log=document.getElementById('diceLog');
-      if(!log) return;
-      if(log.textContent.includes('Noch keine')) log.innerHTML='';
-      const div=document.createElement('div');
-      div.textContent=text;
+    function selectDie(d) {
+      clearTimeout(rollTimer);
+      currentDie = d;
+      document.getElementById('diceResult').textContent = '–';
+      document.getElementById('diceLabel').textContent = 'W' + d;
+      buildDiceCube(d, d === 100 ? '00' : d);
+      threeSetDie(d);
+      renderDiceSelect();
+    }
+    function pushDiceLog(text) {
+      const log = document.getElementById('diceLog');
+      log.querySelector('.dm-empty')?.remove();
+      const div = document.createElement('div');
+      div.textContent = text;
       log.prepend(div);
-      diceHistory.unshift(text);
     }
-    function rollDice3D(){
-      const sides=currentDie;
-      const count=Math.max(1,Math.min(20,parseInt(document.getElementById('diceCount').value)||1));
-      const mod=parseInt(document.getElementById('diceMod').value)||0;
-      const rolls=[];
-      for(let i=0;i<count;i++) rolls.push(1+Math.floor(Math.random()*sides));
-      const sum=rolls.reduce((a,b)=>a+b,0);
-      const total=sum+mod;
-      if(threeDice&&threeDice.ready) threeDice.pendingResult={sides:sides,value:rolls[0]};
-      const cube=document.getElementById('diceCube');
-      if(cube){ cube.classList.remove('rolling'); void cube.offsetWidth; cube.classList.add('rolling'); }
-      threeRoll();
-      setTimeout(()=>{
-        document.getElementById('diceResult').textContent=total;
-        document.getElementById('diceLabel').textContent='W'+sides+(count>1?` x${count}`:'');
-        buildDiceCube(sides, rolls[0]);
-        const modStr = mod!==0 ? (mod>0?` + ${mod}`:` - ${Math.abs(mod)}`) : '';
-        pushDiceLog(`🎲 ${count}W${sides} [${rolls.join(', ')}]${modStr} = ${total}`);
-      }, 450);
+    function clearDiceLog() {
+      document.getElementById('diceLog').innerHTML = '<div class="dm-empty">Noch keine Würfe.</div>';
     }
-    function rollAdvantage(isAdv){
-      currentDie=20; renderDiceSelect(); threeSetDie(20);
-      const a=1+Math.floor(Math.random()*20), b=1+Math.floor(Math.random()*20);
-      const win=isAdv?Math.max(a,b):Math.min(a,b);
-      if(threeDice&&threeDice.ready) threeDice.pendingResult={sides:20,value:win};
-      const cube=document.getElementById('diceCube');
-      if(cube){ cube.classList.remove('rolling'); void cube.offsetWidth; cube.classList.add('rolling'); }
-      threeRoll();
-      setTimeout(()=>{
-        document.getElementById('diceResult').textContent=win;
-        document.getElementById('diceLabel').textContent=isAdv?'Vorteil':'Nachteil';
-        buildDiceCube(20, win);
-        pushDiceLog(`${isAdv?'✅ Vorteil':'❌ Nachteil'} [${a}, ${b}] = ${win}`);
-      },450);
-    }
-    function clearDiceLog(){ const l=document.getElementById('diceLog'); if(l) l.innerHTML='<div class="dm-empty">Noch keine Würfe.</div>'; }
 
-    /* ---- 3D Würfel-Modelle (three.js, CSS als Offline-Fallback) ---- */
+    const diceMod = () => parseInt(document.getElementById('diceMod').value, 10) || 0;
+    const modText = mod => mod ? ` ${mod < 0 ? '−' : '+'} ${Math.abs(mod)}` : '';
+    const rollDie = sides => 1 + Math.floor(Math.random() * sides);
+
+    /* shown: Augenzahl auf dem Würfel, total: Ergebnis mit Modifikator. */
+    function showRoll(shown, total, label) {
+      const cube = document.getElementById('diceCube');
+      cube.classList.remove('rolling');
+      void cube.offsetWidth; // startet die Animation neu
+      cube.classList.add('rolling');
+      threeRoll(shown);
+      clearTimeout(rollTimer);
+      rollTimer = setTimeout(() => {
+        document.getElementById('diceResult').textContent = total;
+        document.getElementById('diceLabel').textContent = label;
+        buildDiceCube(currentDie, shown);
+      }, reducedMotion() ? 0 : 450);
+    }
+    function rollDice3D() {
+      const count = Math.max(1, Math.min(20, parseInt(document.getElementById('diceCount').value, 10) || 1));
+      const mod = diceMod();
+      const rolls = Array.from({ length: count }, () => rollDie(currentDie));
+      const total = rolls.reduce((a, b) => a + b, mod);
+      showRoll(rolls[0], total, 'W' + currentDie + (count > 1 ? ` x${count}` : ''));
+      pushDiceLog(`${count}W${currentDie} [${rolls.join(', ')}]${modText(mod)} = ${total}`);
+    }
+    function rollAdvantage(isAdv) {
+      if (currentDie !== 20) selectDie(20);
+      const rolls = [rollDie(20), rollDie(20)];
+      const win = isAdv ? Math.max(...rolls) : Math.min(...rolls);
+      const mod = diceMod();
+      const label = isAdv ? 'Vorteil' : 'Nachteil';
+      showRoll(win, win + mod, label);
+      pushDiceLog(`${label} [${rolls.join(', ')}] → ${win}${modText(mod)} = ${win + mod}`);
+    }
+
+    /* ---- 3D-Würfel (three.js); bis zum Laden und ohne WebGL gilt die flache Ansicht ---- */
     let threeDice = null;
-    let threeLoading = null;
-    const THREE_SOURCES = [
-      'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
-      'https://unpkg.com/three@0.128.0/build/three.min.js',
-      'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'
-    ];
-    function loadThreeFrom(src){
-      return new Promise((resolve, reject) => {
-        if (window.THREE) { resolve(); return; }
-        const s = document.createElement('script');
-        s.src = src; s.async = true;
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error('three.js CDN failed'));
-        document.head.appendChild(s);
-      });
-    }
-    function ensureThree(){
-      if (window.THREE) return Promise.resolve();
-      if (!threeLoading) {
-        threeLoading = (async () => {
-          for (const src of THREE_SOURCES) {
-            try { await loadThreeFrom(src); if (window.THREE) return; }
-            catch (e) { /* nächstes CDN */ }
-          }
-          threeLoading = null;
-          throw new Error('3D-Engine nicht ladbar');
-        })();
-      }
-      return threeLoading;
-    }
-    function makeNumberTexture(text){
-      const T = window.THREE;
+    let threeInitStarted = false;
+
+    function makeNumberTexture(text) {
       const cv = document.createElement('canvas');
       cv.width = cv.height = 256;
       const ctx = cv.getContext('2d');
@@ -296,219 +267,175 @@
       ctx.strokeText(text, 128, 136);
       ctx.fillStyle = '#6b4423';
       ctx.fillText(text, 128, 136);
-      const tex = new T.CanvasTexture(cv);
+      const tex = new THREE.CanvasTexture(cv);
       tex.anisotropy = 4;
       return tex;
     }
-    // Zahl als fest aufgedrucktes Decal (Plane-Mesh): rotiert MIT dem Wuerfel,
-    // statt wie ein Sprite staendig flach zur Kamera zu zeigen.
-    function makeNumberDecal(text, size){
-      const T = window.THREE;
-      const mesh = new T.Mesh(
-        new T.PlaneGeometry(size, size),
-        new T.MeshBasicMaterial({ map: makeNumberTexture(text), transparent: true, depthTest: true, depthWrite: false })
-      );
-      mesh.renderOrder = 2;
-      return mesh;
-    }
-    function addFaceNumbers(parent, geo, labels, numScale, pushOut, die, sub, filterCaps){
-      const T = window.THREE;
+
+    /* Druckt labels auf die Flächen von geo und merkt sich je Fläche in faces, wie sie
+     * liegt. coneOnly lässt die Böden der Kegel aus, die im Inneren des W10 liegen. */
+    function addFaceNumbers(holder, geo, labels, size, pushOut, faces, coneOnly) {
+      const T = THREE;
       const pos = geo.attributes.position;
-      const tris = [];
-      const va = new T.Vector3(), vb = new T.Vector3(), vc = new T.Vector3();
-      const e1 = new T.Vector3(), e2 = new T.Vector3();
-      const pushTri = (a, b, c) => {
-        va.fromBufferAttribute(pos, a); vb.fromBufferAttribute(pos, b); vc.fromBufferAttribute(pos, c);
-        e1.subVectors(vb, va); e2.subVectors(vc, va);
-        const n = new T.Vector3().crossVectors(e1, e2);
-        if (n.length() < 1e-6) return;
-        n.normalize();
-        tris.push({ c: new T.Vector3().addVectors(va, vb).add(vc).multiplyScalar(1 / 3), n });
-      };
-      if (geo.index) {
-        const ix = geo.index.array;
-        for (let f = 0; f < ix.length; f += 3) pushTri(ix[f], ix[f + 1], ix[f + 2]);
-      } else {
-        for (let f = 0; f < pos.count; f += 3) pushTri(f, f + 1, f + 2);
+      const corner = i => new T.Vector3().fromBufferAttribute(pos, geo.index ? geo.index.array[i] : i);
+      const groups = []; // Dreiecke mit gleicher Normale bilden eine Fläche (Fünfecke des W12)
+      for (let i = 0; i < (geo.index ? geo.index.count : pos.count); i += 3) {
+        const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
+        const normal = new T.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a));
+        if (normal.length() < 1e-6) continue;
+        normal.normalize();
+        if (coneOnly && Math.hypot(normal.x, normal.z) < 0.3) continue;
+        let group = groups.find(g => g.normal.dot(normal) > 0.998);
+        if (!group) { group = { normal, centers: [] }; groups.push(group); }
+        group.centers.push(a.add(b).add(c).multiplyScalar(1 / 3));
       }
-      // Dreiecke mit gleicher Normale = eine Fläche (fängt auch Fünfecke des W12 ab)
-      const groups = [];
-      tris.forEach(t => {
-        if (filterCaps && Math.hypot(t.n.x, t.n.z) < 0.3) return; // versteckte Kegel-Böden ignorieren
-        let g = null;
-        for (const h of groups) { if (h.n.dot(t.n) > 0.998) { g = h; break; } }
-        if (!g) { g = { n: t.n.clone(), cs: [] }; groups.push(g); }
-        g.cs.push(t.c);
-      });
-      groups.forEach((g, i) => {
-        if (i >= labels.length) return;
-        const c = new T.Vector3();
-        g.cs.forEach(v => c.add(v));
-        c.multiplyScalar(1 / g.cs.length).multiplyScalar(pushOut || 1.05);
-        const decal = makeNumberDecal(String(labels[i]), numScale);
-        decal.position.copy(c);
-        parent.add(decal);
-        if (die) {
-          die.userData.faces = die.userData.faces || [];
-          die.userData.faces.push({ label: String(labels[i]), sub: sub, holder: parent, mesh: decal, normal: g.n.clone() });
-        }
+      groups.forEach(({ normal, centers }, i) => {
+        const mesh = new T.Mesh(
+          new T.PlaneGeometry(size, size),
+          new T.MeshBasicMaterial({ map: makeNumberTexture(labels[i]), transparent: true, depthWrite: false })
+        );
+        mesh.renderOrder = 2;
+        centers.forEach(c => mesh.position.add(c));
+        mesh.position.multiplyScalar(pushOut / centers.length);
+        holder.add(mesh);
+        faces.push({ label: labels[i], holder, normal, mesh });
       });
     }
-    function threeBipyramid(T, mat, edge, s, upperLabels, lowerLabels, numScale, sub, die){
-      const b = new T.Group();
-      const mkCone = (flip, labels, subTag) => {
-        const holder = new T.Group();
-        const geo = new T.ConeGeometry(1.0, 0.95, 5);
-        holder.add(new T.Mesh(geo, mat));
-        holder.add(new T.LineSegments(new T.EdgesGeometry(geo, 15), edge));
-        addFaceNumbers(holder, geo, labels, numScale, 1.1, die, subTag, true);
-        if (flip) holder.rotation.x = Math.PI;
-        return holder;
-      };
-      const up = mkCone(false, upperLabels, sub);
-      up.position.y = 0.475;
-      const lo = mkCone(true, lowerLabels, sub);
-      lo.position.y = -0.475;
-      lo.rotation.y = Math.PI / 5;
-      b.add(up); b.add(lo);
-      b.rotation.y = Math.PI / 5;
-      b.scale.setScalar(s);
-      return b;
-    }
-    function threeDieGroup(sides){
-      const T = window.THREE;
-      const g = new T.Group();
+
+    const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+
+    /* Baut den Würfel. userData.faces: je Fläche Beschriftung, der drehbare Körper (body)
+     * und die Lage der Zahl darin (basis). Beim W100 sind es zwei Körper. */
+    function threeDieGroup(sides) {
+      const T = THREE;
+      const die = new T.Group();
+      const faces = die.userData.faces = [];
       const mat = new T.MeshStandardMaterial({ color: 0xead9b8, roughness: 0.5, metalness: 0.25, flatShading: true });
       const edge = new T.LineBasicMaterial({ color: 0x8b5a2b });
-      const addSolid = (geo, labels, numScale) => {
+
+      const solid = (geo, labels, size, pushOut = 1.05, coneOnly = false) => {
         const holder = new T.Group();
-        holder.add(new T.Mesh(geo, mat));
-        holder.add(new T.LineSegments(new T.EdgesGeometry(geo, 15), edge));
-        addFaceNumbers(holder, geo, labels, numScale, 1.05, g, undefined, false);
-        g.add(holder);
+        holder.add(new T.Mesh(geo, mat), new T.LineSegments(new T.EdgesGeometry(geo, 15), edge));
+        addFaceNumbers(holder, geo, labels, size, pushOut, faces, coneOnly);
+        return holder;
       };
-      const seq = (a, b) => { const r = []; for (let i = a; i <= b; i++) r.push(i); return r; };
-      if (sides === 4) { addSolid(new T.TetrahedronGeometry(1.55), [1, 2, 3, 4], 0.55); g.rotation.x = 0.35; }
-      else if (sides === 6) addSolid(new T.BoxGeometry(1.5, 1.5, 1.5), [1, 6, 2, 5, 3, 4], 0.55);
-      else if (sides === 8) addSolid(new T.OctahedronGeometry(1.35), seq(1, 8), 0.5);
-      else if (sides === 12) addSolid(new T.DodecahedronGeometry(1.2), seq(1, 12), 0.45);
-      else if (sides === 20) addSolid(new T.IcosahedronGeometry(1.25), seq(1, 20), 0.42);
-      else if (sides === 100) {
-        const l = threeBipyramid(T, mat, edge, 0.78, ['00', '10', '20', '30', '40'], ['50', '60', '70', '80', '90'], 0.5, 'tens', g);
-        l.position.x = -0.85;
-        const r = threeBipyramid(T, mat, edge, 0.78, ['0', '1', '2', '3', '4'], ['5', '6', '7', '8', '9'], 0.5, 'ones', g);
-        r.position.x = 0.85;
-        g.add(l); g.add(r);
+      const bipyramid = (scale, labels) => {
+        const body = new T.Group();
+        const cone = () => new T.ConeGeometry(1.0, 0.95, 5);
+        const upper = solid(cone(), labels.slice(0, 5), 0.5, 1.1, true);
+        const lower = solid(cone(), labels.slice(5), 0.5, 1.1, true);
+        upper.position.y = 0.475;
+        lower.position.y = -0.475;
+        lower.rotation.set(Math.PI, Math.PI / 5, 0);
+        body.add(upper, lower);
+        body.rotation.y = Math.PI / 5;
+        body.scale.setScalar(scale);
+        return body;
+      };
+
+      const digits = range(0, 9);
+      if (sides === 4) die.add(solid(new T.TetrahedronGeometry(1.55), range(1, 4), 0.55));
+      else if (sides === 6) die.add(solid(new T.BoxGeometry(1.5, 1.5, 1.5), ['1', '6', '2', '5', '3', '4'], 0.55));
+      else if (sides === 8) die.add(solid(new T.OctahedronGeometry(1.35), range(1, 8), 0.5));
+      else if (sides === 10) die.add(bipyramid(1.15, digits));
+      else if (sides === 12) die.add(solid(new T.DodecahedronGeometry(1.2), range(1, 12), 0.45));
+      else if (sides === 20) die.add(solid(new T.IcosahedronGeometry(1.25), range(1, 20), 0.42));
+      else {
+        const tens = bipyramid(0.78, digits.map(d => d + '0'));
+        const ones = bipyramid(0.78, digits);
+        tens.position.x = -0.85;
+        ones.position.x = 0.85;
+        die.add(tens, ones);
+        faces.forEach(f => { f.body = f.holder.parent; });
       }
-      else g.add(threeBipyramid(T, mat, edge, 1.15, ['0', '1', '2', '3', '4'], ['5', '6', '7', '8', '9'], 0.5, undefined, g)); // W10
-      // Flächen-Normalen in Würfel-Raum auflösen (für Ergebnis-Ausrichtung)
-      // und Zahl-Decals fest auf die Flächen ausrichten (oben = +Y in Ruhelage),
-      // damit die Zahlen MIT dem Würfel rotieren statt zur Kamera zu billboarden.
-      g.updateMatrixWorld(true);
-      const q = new T.Quaternion();
-      const bx = new T.Vector3(), by = new T.Vector3(), bn = new T.Vector3();
-      const UP = new T.Vector3(0, 1, 0);
-      const bm = new T.Matrix4();
-      (g.userData.faces || []).forEach(f => {
-        f.holder.getWorldQuaternion(q);
-        f.normal.applyQuaternion(q);
-        if (f.mesh) {
-          bn.copy(f.normal).normalize();
-          bx.crossVectors(UP, bn);
-          if (bx.length() < 1e-3) bx.set(1, 0, 0); else bx.normalize();
-          by.crossVectors(bn, bx).normalize();
-          bm.makeBasis(bx, by, bn);
-          const qDie = new T.Quaternion().setFromRotationMatrix(bm);
-          const qHolder = f.holder.getWorldQuaternion(new T.Quaternion());
-          f.mesh.quaternion.copy(qHolder.invert().multiply(qDie));
-        }
-        delete f.holder;
+
+      // Zahlen aufrecht auf ihre Flächen legen, in Ruhelage zeigt oben nach +Y.
+      die.updateMatrixWorld(true);
+      const up = new T.Vector3(0, 1, 0);
+      faces.forEach(f => {
+        const holderQ = f.holder.getWorldQuaternion(new T.Quaternion());
+        const z = f.normal.applyQuaternion(holderQ);
+        const x = new T.Vector3().crossVectors(up, z);
+        if (x.length() < 1e-3) x.set(1, 0, 0);
+        x.normalize();
+        const y = new T.Vector3().crossVectors(z, x);
+        const world = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z));
+        f.mesh.quaternion.copy(holderQ.invert().multiply(world));
+        f.basis = f.body ? f.body.quaternion.clone().invert().multiply(world) : world;
       });
-      return g;
+      return die;
     }
-    function threeSetDie(sides){
-      if (!threeDice || !threeDice.ready || !window.THREE) return;
-      threeDice.pendingResult = null;
-      threeDice.settle = null;
-      threeDice.held = false;
-      const old = threeDice.die;
-      if (old) {
-        threeDice.group.remove(old);
-        old.traverse(o => {
+
+    function threeSetDie(sides) {
+      const d = threeDice;
+      if (!d) return;
+      d.shown = d.settle = null;
+      d.held = false;
+      d.vx = d.vy = d.vz = 0;
+      if (d.die) {
+        d.group.remove(d.die);
+        d.die.traverse(o => {
           if (o.geometry) o.geometry.dispose();
           if (o.material) {
-            const mats = Array.isArray(o.material) ? o.material : [o.material];
-            mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+            if (o.material.map) o.material.map.dispose();
+            o.material.dispose();
           }
         });
       }
-      const die = threeDieGroup(sides);
-      threeDice.die = die;
-      threeDice.group.add(die);
+      d.die = threeDieGroup(sides);
+      d.group.add(d.die);
     }
-    function threeRoll(){
-      if (!threeDice || !threeDice.ready) return;
-      const d = threeDice;
-      d.settle = null;
-      d.held = false;
-      d.vx = (10 + Math.random() * 8) * (Math.random() < 0.5 ? -1 : 1);
-      d.vy = (10 + Math.random() * 8) * (Math.random() < 0.5 ? -1 : 1);
-      d.vz = (Math.random() * 6 - 3);
-      d.rollT = 0;
-    }
-    function settleLabel(sides, value){
-      if (sides === 10) return value === 10 ? '0' : String(value);
-      if (sides === 100) return value >= 100 ? '00' : String(Math.floor(value / 10) * 10).padStart(2, '0');
-      return String(value);
-    }
-    function threeBeginSettle(d){
-      const T = window.THREE;
-      const pr = d.pendingResult;
-      d.pendingResult = null;
-      d.vx = d.vy = d.vz = 0;
-      let target = null;
-      const die = d.die;
-      if (pr && die && die.userData.faces) {
-        const label = settleLabel(pr.sides, pr.value);
-        const wantSub = pr.sides === 100 ? 'tens' : undefined;
-        const f = die.userData.faces.find(x => x.label === label && (wantSub === undefined || x.sub === wantSub))
-          || die.userData.faces.find(x => x.label === label);
-        if (f) {
-          const inGroup = f.normal.clone().applyQuaternion(die.quaternion);
-          const nW = inGroup.applyQuaternion(d.group.quaternion).normalize();
-          const diePos = new T.Vector3();
-          die.getWorldPosition(diePos);
-          const camDir = d.camera.position.clone().sub(diePos).normalize();
-          target = new T.Quaternion().setFromUnitVectors(nW, camDir).multiply(d.group.quaternion.clone());
-        }
-      }
-      if (target) d.settle = { t: 0, q0: d.group.quaternion.clone(), q1: target };
-      else d.held = true;
-    }
-    function threeTick(){
+
+    function threeRoll(shown) {
       const d = threeDice;
       if (!d) return;
+      d.shown = shown;
+      d.settle = null;
+      d.held = false;
+      if (reducedMotion()) {
+        threeBeginSettle(d);
+        d.settle.t = 1;
+        return;
+      }
+      const spin = () => (10 + Math.random() * 8) * (Math.random() < 0.5 ? -1 : 1);
+      d.vx = spin();
+      d.vy = spin();
+      d.vz = Math.random() * 6 - 3;
+      d.rollT = 0;
+    }
+
+    /* Das Ergebnis aufrecht zur Kamera drehen. */
+    function threeBeginSettle(d) {
+      const value = d.shown;
+      d.shown = null;
+      const labels = currentDie === 100
+        ? [Math.floor(value / 10) % 10 + '0', String(value % 10)]
+        : [String(currentDie === 10 ? value % 10 : value)];
+      const turns = labels.map((label) => {
+        const face = d.die.userData.faces.find(f => f.label === label);
+        const obj = face.body || d.group;
+        return { obj, from: obj.quaternion.clone(), to: d.camera.quaternion.clone().multiply(face.basis.clone().invert()) };
+      });
+      // Beim W100 drehen sich die beiden Körper einzeln, nebeneinander stehend.
+      if (currentDie === 100) turns.push({ obj: d.group, from: d.group.quaternion.clone(), to: new THREE.Quaternion() });
+      d.settle = { t: 0, turns };
+    }
+
+    function threeTick() {
+      const d = threeDice;
       requestAnimationFrame(threeTick);
       const now = performance.now();
-      const dt = Math.min(0.05, (now - d.last) / 1000 || 0.016);
+      const dt = Math.min(0.05, (now - d.last) / 1000);
       d.last = now;
-      const page = document.getElementById('pageDM');
-      if (page && !page.classList.contains('active')) return; // andere Seite offen: nichts zeichnen
-      const panel = document.getElementById('dmDice');
-      if (panel && !panel.classList.contains('active')) return;
-      const speed = Math.hypot(d.vx, d.vy, d.vz);
+      const visible = ['pageDM', 'dmDice'].every(id => document.getElementById(id).classList.contains('active'));
+      if (!visible) return;
       if (d.settle) {
-        // Ergebnisfläche weich zur Kamera drehen (Animation davor bleibt unangetastet)
         d.settle.t += dt / 0.6;
         const k = 1 - Math.pow(1 - Math.min(1, d.settle.t), 3);
-        d.group.quaternion.slerpQuaternions(d.settle.q0, d.settle.q1, k);
+        d.settle.turns.forEach(({ obj, from, to }) => obj.quaternion.slerpQuaternions(from, to, k));
         d.group.position.y *= 0.9;
-        if (d.settle.t >= 1) {
-          d.group.quaternion.copy(d.settle.q1);
-          d.settle = null;
-          d.held = true;
-        }
-      } else if (speed > 3.0) {
+        if (d.settle.t >= 1) { d.settle = null; d.held = true; }
+      } else if (Math.hypot(d.vx, d.vy, d.vz) > 3.0) {
         d.group.rotation.x += d.vx * dt;
         d.group.rotation.y += d.vy * dt;
         d.group.rotation.z += d.vz * dt;
@@ -518,354 +445,369 @@
         d.group.position.y = Math.abs(Math.sin(Math.min(1, d.rollT / 1.3) * Math.PI)) * 0.45;
       } else {
         d.vx = d.vy = d.vz = 0;
-        if (d.pendingResult) threeBeginSettle(d);
-        else if (!d.held) d.group.rotation.y += dt * 0.5;
+        if (d.shown != null) threeBeginSettle(d);
+        else if (!d.held && !reducedMotion()) d.group.rotation.y += dt * 0.5;
         d.group.position.y *= 0.9;
       }
       d.renderer.render(d.scene, d.camera);
     }
-    let threeInitStarted = false;
-    function threeInitDice(){
-      if (threeInitStarted || !document.getElementById('dice3d')) return;
+
+    async function threeInitDice() {
+      if (threeInitStarted) return;
       threeInitStarted = true;
-      ensureThree().then(() => {
-        try {
-          const T = window.THREE;
-          const mount = document.getElementById('dice3d');
-          const W = 240, H = 200;
-          const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
-          renderer.setSize(W, H);
-          renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-          mount.innerHTML = '';
-          mount.appendChild(renderer.domElement);
-          const scene = new T.Scene();
-          const camera = new T.PerspectiveCamera(38, W / H, 0.1, 100);
-          camera.position.set(0, 0.9, 4.8);
-          camera.lookAt(0, 0, 0);
-          scene.add(new T.AmbientLight(0xfff2dd, 0.8));
-          const key = new T.DirectionalLight(0xffffff, 0.85);
-          key.position.set(3, 5, 4);
-          scene.add(key);
-          const rim = new T.DirectionalLight(0xd6a670, 0.45);
-          rim.position.set(-4, -2, -3);
-          scene.add(rim);
-          const group = new T.Group();
-          scene.add(group);
-          threeDice = { renderer, scene, camera, group, die: null, vx: 0, vy: 0, vz: 0, rollT: 9, last: performance.now(), ready: true };
-          threeSetDie(currentDie);
-          mount.style.display = 'block';
-          const fallback = document.querySelector('#pageDM .dice-scene');
-          if (fallback) fallback.style.display = 'none';
-          requestAnimationFrame(threeTick);
-        } catch (e) { threeDice = null; }
-      }).catch(() => { threeDice = null; });
+      try {
+        await loadVendor('vendor/three.min.js');
+        const T = THREE;
+        const mount = document.getElementById('dice3d');
+        const W = 240, H = 200;
+        const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
+        renderer.setSize(W, H);
+        renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+        mount.appendChild(renderer.domElement);
+        const scene = new T.Scene();
+        const camera = new T.PerspectiveCamera(38, W / H, 0.1, 100);
+        camera.position.set(0, 0.9, 4.8);
+        camera.lookAt(0, 0, 0);
+        scene.add(new T.AmbientLight(0xfff2dd, 0.8));
+        const key = new T.DirectionalLight(0xffffff, 0.85);
+        key.position.set(3, 5, 4);
+        const rim = new T.DirectionalLight(0xd6a670, 0.45);
+        rim.position.set(-4, -2, -3);
+        const group = new T.Group();
+        scene.add(key, rim, group);
+        threeDice = { renderer, scene, camera, group, die: null, shown: null, settle: null, held: false, vx: 0, vy: 0, vz: 0, rollT: 0, last: performance.now() };
+        threeSetDie(currentDie);
+        mount.style.display = 'block';
+        document.querySelector('#pageDM .dice-scene').style.display = 'none';
+        requestAnimationFrame(threeTick);
+      } catch (e) {
+        console.warn('3D-Würfel nicht verfügbar:', e);
+        threeInitStarted = !!window.THREE; // nicht geladen: beim nächsten Öffnen erneut versuchen
+      }
     }
 
-    /* ---- Creator ---- */
+    /* ---- Charakter-Assistent ---- */
     const CREATOR_VOLK = [
-      {n:'Mensch',b:'+1 alle Attribute',d:'Vielseitig, ehrgeizig'},
-      {n:'Elf',b:'+2 GES',d:'Feensinn, lange Rast 4h'},
-      {n:'Zwerg',b:'+2 KON',d:'Gift-Resistenz, Steinspürnase'},
-      {n:'Halbling',b:'+2 GES',d:'Glück: 1en wiederholen'},
-      {n:'Drachenkind',b:'+2 STR, +1 CHA',d:'Odemwaffe + Resistenz'},
-      {n:'Gnom',b:'+2 INT',d:'Gnome Schlauheit'},
-      {n:'Halbork',b:'+2 STR, +1 KON',d:'Durchhalten bei 1 TP'},
-      {n:'Tiefling',b:'+2 CHA, +1 INT',d:'Höllenresistenz, Thaumaturgie'},
+      { n: 'Mensch', bonus: { STR: 1, GES: 1, KON: 1, INT: 1, WEI: 1, CHA: 1 }, d: 'Vielseitig, ehrgeizig' },
+      { n: 'Elf', bonus: { GES: 2 }, d: 'Feensinn, lange Rast 4h' },
+      { n: 'Halbelf', bonus: { CHA: 2 }, d: 'Dazu +1 auf zwei Attribute nach Wahl' },
+      { n: 'Zwerg', bonus: { KON: 2 }, speed: 7.5, d: 'Gift-Resistenz, Steinspürnase' },
+      { n: 'Halbling', bonus: { GES: 2 }, speed: 7.5, d: 'Glück: 1en wiederholen' },
+      { n: 'Drachenkind', bonus: { STR: 2, CHA: 1 }, d: 'Odemwaffe + Resistenz' },
+      { n: 'Gnom', bonus: { INT: 2 }, speed: 7.5, d: 'Gnomenschlauheit' },
+      { n: 'Halbork', bonus: { STR: 2, KON: 1 }, d: 'Durchhalten bei 1 TP' },
+      { n: 'Teuflingsblut', bonus: { CHA: 2, INT: 1 }, d: 'Höllenresistenz, Thaumaturgie' },
     ];
     const CREATOR_KLASSE = [
-      {n:'Kämpfer',b:'W10 TP',d:'Kampfstil, Action Surge'},
-      {n:'Magier',b:'W6 TP',d:'Zauberbuch, Arkane Erholung'},
-      {n:'Kleriker',b:'W8 TP',d:'Heilung, Göttliche Macht'},
-      {n:'Schurke',b:'W8 TP',d:'Sneak Attack, Expertise'},
-      {n:'Barbar',b:'W12 TP',d:'Rage, ungerüstete Verteidigung'},
-      {n:'Barde',b:'W8 TP',d:'Bardeninspiration, Vielkönner'},
-      {n:'Druide',b:'W8 TP',d:'Wild Shape, Naturmagie'},
-      {n:'Paladin',b:'W10 TP',d:'Smite, Aura, Heilung'},
-      {n:'Waldläufer',b:'W10 TP',d:'Lieblingsfeind, Jäger'},
-      {n:'Hexenmeister',b:'W8 TP',d:'Paktmagie, Anrufungen'},
-      {n:'Mönch',b:'W8 TP',d:'Ki, Kampfkunst'},
-      {n:'Zauberer',b:'W6 TP',d:'Metamagie, Herkunft'},
+      { n: 'Kämpfer', hd: 10, d: 'Kampfstil, Tatendrang' },
+      { n: 'Magier', hd: 6, d: 'Zauberbuch, Arkane Erholung' },
+      { n: 'Kleriker', hd: 8, d: 'Heilung, Göttliche Macht' },
+      { n: 'Schurke', hd: 8, d: 'Hinterhältiger Angriff, Expertise' },
+      { n: 'Barbar', hd: 12, d: 'Kampfrausch, ungerüstete Verteidigung' },
+      { n: 'Barde', hd: 8, d: 'Bardeninspiration, Vielkönner' },
+      { n: 'Druide', hd: 8, d: 'Tiergestalt, Naturmagie' },
+      { n: 'Paladin', hd: 10, d: 'Göttliches Niederstrecken, Aura, Heilung' },
+      { n: 'Waldläufer', hd: 10, d: 'Lieblingsfeind, Jäger' },
+      { n: 'Hexenmeister', hd: 8, d: 'Paktmagie, Anrufungen' },
+      { n: 'Mönch', hd: 8, d: 'Ki, Kampfkunst' },
+      { n: 'Zauberer', hd: 6, d: 'Metamagie, Herkunft' },
     ];
-    let creatorState = { step:0, volk:'Mensch', klasse:'Kämpfer', attrs:{STR:15,GES:14,KON:13,INT:12,WEI:10,CHA:8}, name:'', hintergrund:'Soldat', gesinnung:'Neutral Gut' };
-    const CREATOR_TITLES = ['1 Volk','2 Klasse','3 Attribute','4 Details','5 Fertig'];
-    function renderCreator(){
-      const dots=document.getElementById('creatorSteps');
-      const body=document.getElementById('creatorBody');
-      if(!dots||!body) return;
-      const esc = (s)=> (typeof escapeHtml==='function'?escapeHtml(s):String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
-      dots.innerHTML='';
-      CREATOR_TITLES.forEach((t,i)=>{
-        const d=document.createElement('div');
-        d.className='creator-dot'+(i===creatorState.step?' active':'');
-        d.textContent=t;
-        d.onclick=()=>{ creatorState.step=i; renderCreator(); };
-        dots.appendChild(d);
-      });
-      const prevBtn=document.getElementById('creatorPrevBtn');
-      const nextBtn=document.getElementById('creatorNextBtn');
-      if(prevBtn) prevBtn.disabled = creatorState.step === 0;
-      if(nextBtn) nextBtn.disabled = creatorState.step === CREATOR_TITLES.length - 1;
-      const s=creatorState;
-      if(s.step===0){
-        body.innerHTML='<label>Volk wählen</label><div class="pick-grid">'+CREATOR_VOLK.map(v=>`<div class="pick-card ${s.volk===v.n?'selected':''}" onclick="creatorPickVolk('${esc(v.n)}')"><b>${esc(v.n)}</b><span>${esc(v.b)}<br>${esc(v.d)}</span></div>`).join('')+'</div>';
-      } else if(s.step===1){
-        body.innerHTML='<label>Klasse wählen</label><div class="pick-grid">'+CREATOR_KLASSE.map(v=>`<div class="pick-card ${s.klasse===v.n?'selected':''}" onclick="creatorPickKlasse('${esc(v.n)}')"><b>${esc(v.n)}</b><span>${esc(v.b)}<br>${esc(v.d)}</span></div>`).join('')+'</div>';
-      } else if(s.step===2){
-        const rows=Object.keys(s.attrs).map(k=>{
-          const m=Math.floor((s.attrs[k]-10)/2);
-          return `<div class="attr-row"><span class="attr-key">${esc(k)}</span><button type="button" class="mini-button" onclick="creatorAttr('${esc(k)}',-1)">−</button><span class="attr-val">${Number(s.attrs[k])||0} (${m>=0?'+':''}${m})</span><button type="button" class="mini-button" onclick="creatorAttr('${esc(k)}',1)">+</button></div>`;
-        }).join('');
-        body.innerHTML=`<label>Werte setzen oder 4W6 würfeln</label><div class="attr-list">${rows}</div><div class="dm-toolbar"><button type="button" class="mini-button" onclick="creatorRollAttrs()">🎲 4W6 (niedrigster weg)</button><button type="button" class="mini-button" onclick="creatorStandardArray()">Standard-Array</button></div>`;
-      } else if(s.step===3){
-        body.innerHTML=`<div class="grid2"><div><label>Charaktername</label><input type="text" id="creatorName" value="${esc(s.name)}" oninput="creatorState.name=this.value"></div><div><label>Hintergrund</label><input type="text" id="creatorHintergrund" value="${esc(s.hintergrund)}" oninput="creatorState.hintergrund=this.value"></div></div><div style="margin-top:8px;"><label>Gesinnung</label><select id="creatorGesinnung" onchange="creatorState.gesinnung=this.value">${['Rechtschaffen Gut','Neutral Gut','Chaotisch Gut','Rechtschaffen Neutral','Neutral','Chaotisch Neutral','Rechtschaffen Böse','Neutral Böse','Chaotisch Böse'].map(g=>`<option ${s.gesinnung===g?'selected':''}>${esc(g)}</option>`).join('')}</select></div><p style="font-size:13px;margin-top:8px;">Volk: <b>${esc(s.volk)}</b> · Klasse: <b>${esc(s.klasse)}</b></p>`;
-      } else {
-        body.innerHTML=`<div class="dm-card"><h3 style="font-size:16px;">✓ Bereit!</h3><div class="text"><b>${esc(s.name||'(namenlos)')}</b> – ${esc(s.volk)} ${esc(s.klasse)}<br><span class="sub">${esc(s.hintergrund)} · ${esc(s.gesinnung)}</span></div><div class="stat-row">${Object.keys(s.attrs).map(k=>`<span class="dm-chip">${esc(k)} ${Number(s.attrs[k])||0}</span>`).join('')}</div><div class="text sub">„Auf Bogen übernehmen“ schreibt die Werte auf den Charakterbogen. Mit der Checkbox darunter wird ein neuer Slot angelegt.</div></div>`;
-      }
+    const GESINNUNGEN = ['Rechtschaffen Gut', 'Neutral Gut', 'Chaotisch Gut', 'Rechtschaffen Neutral', 'Neutral', 'Chaotisch Neutral', 'Rechtschaffen Böse', 'Neutral Böse', 'Chaotisch Böse'];
+    const CREATOR_TITLES = ['1 Volk', '2 Klasse', '3 Attribute', '4 Details', '5 Fertig'];
+    const ATTR_KEYS = Object.keys(attrMap);
+    const creatorState = { step: 0, volk: 'Mensch', klasse: 'Kämpfer', attrs: { STR: 15, GES: 14, KON: 13, INT: 12, WEI: 10, CHA: 8 }, racial: false, name: '', hintergrund: 'Soldat', gesinnung: 'Neutral Gut' };
+
+    const creatorVolk = () => CREATOR_VOLK.find(v => v.n === creatorState.volk);
+    function bonusText({ bonus }) {
+      const keys = Object.keys(bonus);
+      return keys.length === ATTR_KEYS.length ? '+1 alle Attribute' : keys.map(k => `+${bonus[k]} ${k}`).join(', ');
     }
-    function creatorPickVolk(n){ creatorState.volk=n; renderCreator(); }
-    function creatorPickKlasse(n){ creatorState.klasse=n; renderCreator(); }
-    function creatorAttr(k,d){ creatorState.attrs[k]=Math.max(3,Math.min(20,creatorState.attrs[k]+d)); renderCreator(); }
-    function creatorRollAttrs(){
-      const roll=()=>{ const r=[1,2,3,4].map(()=>1+Math.floor(Math.random()*6)).sort((a,b)=>a-b); return r[1]+r[2]+r[3]; };
-      ['STR','GES','KON','INT','WEI','CHA'].forEach(k=>creatorState.attrs[k]=roll());
-      renderCreator();
-    }
-    function creatorStandardArray(){ const v=[15,14,13,12,10,8]; ['STR','GES','KON','INT','WEI','CHA'].forEach((k,i)=>creatorState.attrs[k]=v[i]); renderCreator(); }
-    function creatorPrev(){ creatorState.step=Math.max(0,creatorState.step-1); renderCreator(); }
-    function creatorNext(){ creatorState.step=Math.min(4,creatorState.step+1); renderCreator(); }
-    function creatorRandom(){
-      creatorState.volk=CREATOR_VOLK[Math.floor(Math.random()*CREATOR_VOLK.length)].n;
-      creatorState.klasse=CREATOR_KLASSE[Math.floor(Math.random()*CREATOR_KLASSE.length)].n;
-      creatorRollAttrs(); renderCreator();
-    }
-    function creatorApply(){
-      const asNew = document.getElementById('creatorNewSlot')?.checked;
-      if(asNew){
-        save();
-        const id=newSlotId();
-        try{ writeSlot(id,{}); }catch(e){ alert('Kein Speicherplatz.'); return; }
-        const idx=getSlotIndex(); idx.push({id:id,name:creatorState.name||''}); setSlotIndex(idx); setActiveSlotId(id);
-        resetForm(); renderSlotOptions();
-      } else if(hasActiveCharacter()){
-        if(!window.confirm('Der aktuelle Charakter wird mit den Creator-Daten überschrieben. Fortfahren?')) return;
-      }
-      const map={STR:'stärke',GES:'geschicklichkeit',KON:'konstitution',INT:'intelligenz',WEI:'weisheit',CHA:'charisma'};
-      Object.keys(map).forEach(k=>{ const el=document.getElementById(map[k]); if(el) el.value=creatorState.attrs[k]; });
-      const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
-      set('charaktername',creatorState.name); set('volk',creatorState.volk); set('klasse',creatorState.klasse); set('hintergrund',creatorState.hintergrund); set('gesinnung',creatorState.gesinnung); set('stufe',1);
-      const hd={'Barbar':12,'Kämpfer':10,'Paladin':10,'Waldläufer':10,'Kleriker':8,'Druide':8,'Mönch':8,'Schurke':8,'Barde':8,'Hexenmeister':8,'Magier':6,'Zauberer':6};
-      const konMod=Math.floor((creatorState.attrs.KON-10)/2);
-      const tp=Math.max(1,(hd[creatorState.klasse]||8)+konMod);
-      set('tpmax',tp); set('tpakt',tp);
-      updateCalcs(); showPage(1);
-      alert('✨ Charakter übernommen!');
+    function creatorFinalAttr(k) {
+      const base = creatorState.attrs[k];
+      return creatorState.racial ? Math.min(20, base + (creatorVolk().bonus[k] || 0)) : base;
     }
 
-    /* ---- Kreaturen & Items ---- */
-    function renderCreatures(){
-      const box=document.getElementById('creatureList');
-      if(!box) return;
-      const q=(document.getElementById('creatureSearch')?.value||'').toLowerCase();
-      const list=CREATURES.filter(c=>(c.name+c.desc).toLowerCase().includes(q));
-      const cnt=document.getElementById('creatureCount');
-      if(cnt) cnt.textContent = list.length ? `${list.length} von ${CREATURES.length} Kreaturen` : 'Keine Treffer';
-      box.innerHTML='';
-      list.forEach(c=>{
-        const cur=hpOf(c.id,c.hp);
-        const pct=Math.round(100*cur/c.hp);
-        const card=document.createElement('div');
-        card.className='dm-card';
-        card.innerHTML=`<div class="dm-card-head"><span class="emoji">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">HG ${c.cr} · ${c.xp} XP · RK ${c.ac} · ${c.speed}</div></div></div><div class="stat-row"><span class="dm-chip">STR ${c.str}</span><span class="dm-chip">GES ${c.dex??c.str}</span></div><div class="text">${c.desc}<br><i class="sub">${c.trait}</i></div><div class="hp-tracker"><button type="button" onclick="dmgHeal('${c.id}',${c.hp},-5)">−5</button><button type="button" onclick="dmgHeal('${c.id}',${c.hp},-1)">−1</button><span class="hp-val">${cur}/${c.hp}</span><button type="button" onclick="dmgHeal('${c.id}',${c.hp},1)">+1</button><button type="button" onclick="dmgHeal('${c.id}',${c.hp},5)">+5</button></div><div class="hp-bar"><div style="width:${pct}%"></div></div><div class="dm-card-actions"><button type="button" class="mini-button" onclick="dmgHeal('${c.id}',${c.hp},${c.hp})">↺ Reset</button><button type="button" class="mini-button" onclick="openWiki('${c.id}')">📖 Wiki</button><button type="button" class="mini-button" onclick="addMonsterToEncounter('${c.id}')">⚖️ Kampf</button></div>`;
-        box.appendChild(card);
+    function renderCreator() {
+      const s = creatorState;
+      const esc = escapeHtml;
+      const dots = document.getElementById('creatorSteps');
+      dots.innerHTML = '';
+      CREATOR_TITLES.forEach((title, i) => {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'creator-dot' + (i === s.step ? ' active' : '');
+        if (i === s.step) dot.setAttribute('aria-current', 'step');
+        dot.textContent = title;
+        dot.onclick = () => { s.step = i; renderCreator(); dots.children[i].focus(); };
+        dots.appendChild(dot);
       });
-      if(!list.length) box.innerHTML='<p class="dm-empty">Keine Kreatur gefunden. Suchbegriff zurücksetzen?</p>';
+      document.getElementById('creatorPrevBtn').disabled = s.step === 0;
+      document.getElementById('creatorNextBtn').disabled = s.step === CREATOR_TITLES.length - 1;
+
+      const cards = (key, list, sub) => `<div class="pick-grid">${list.map(v =>
+        `<button type="button" class="pick-card ${s[key] === v.n ? 'selected' : ''}" aria-pressed="${s[key] === v.n}" onclick="creatorPick('${key}', '${v.n}')"><b>${v.n}</b><span>${sub(v)}<br>${v.d}</span></button>`).join('')}</div>`;
+      const steps = [
+        () => '<p class="field-label">Volk wählen</p>' + cards('volk', CREATOR_VOLK, bonusText),
+        () => '<p class="field-label">Klasse wählen</p>' + cards('klasse', CREATOR_KLASSE, v => `W${v.hd} TP`),
+        () => `<p class="field-label">Werte setzen oder 4W6 würfeln</p>
+          <div class="attr-list">${ATTR_KEYS.map(k => `<div class="attr-row"><span class="attr-key">${k}</span><button type="button" class="mini-button" onclick="creatorAttr('${k}',-1)" aria-label="${k} verringern">−</button><span class="attr-val">${s.attrs[k]} (${fmtMod(getMod(s.attrs[k]))})</span><button type="button" class="mini-button" onclick="creatorAttr('${k}',1)" aria-label="${k} erhöhen">+</button></div>`).join('')}</div>
+          <div class="dm-toolbar"><button type="button" class="mini-button" onclick="creatorRollAttrs()">4W6 würfeln (niedrigster weg)</button><button type="button" class="mini-button" onclick="creatorStandardArray()">Standardwerte (15–8)</button></div>
+          <div class="checkbox-field"><input type="checkbox" id="creatorRacial" ${s.racial ? 'checked' : ''} onchange="creatorState.racial=this.checked"><label for="creatorRacial">Volksbonus beim Übernehmen addieren: ${s.volk} (${bonusText(creatorVolk())})</label></div>`,
+        () => `<div class="grid2">
+            <div><label for="creatorName">Charaktername</label><input type="text" id="creatorName" value="${esc(s.name)}" oninput="creatorState.name=this.value"></div>
+            <div><label for="creatorHintergrund">Hintergrund</label><input type="text" list="hintergrund-optionen" id="creatorHintergrund" value="${esc(s.hintergrund)}" oninput="creatorState.hintergrund=this.value"></div>
+          </div>
+          <div style="margin-top:8px;"><label for="creatorGesinnung">Gesinnung</label><select id="creatorGesinnung" onchange="creatorState.gesinnung=this.value">${GESINNUNGEN.map(g => `<option ${s.gesinnung === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>`,
+        () => `<div class="dm-card"><h3>Bereit fürs Abenteuer</h3>
+          <div class="text"><b>${esc(s.name || 'Noch ohne Namen')}</b> – ${s.volk} ${s.klasse}<br><span class="sub">${esc([s.hintergrund, s.gesinnung].filter(Boolean).join(' · '))}</span></div>
+          <div class="stat-row">${ATTR_KEYS.map(k => `<span class="dm-chip">${k} ${creatorFinalAttr(k)}</span>`).join('')}</div>
+          <div class="text sub">„Auf Bogen übernehmen“ trägt diese Werte in den Charakterbogen ein.${s.racial ? ' Der Volksbonus ist eingerechnet.' : ''}</div></div>`,
+      ];
+      document.getElementById('creatorBody').innerHTML = steps[s.step]();
     }
-    function renderItems(){
-      const box=document.getElementById('itemList');
-      if(!box) return;
-      const q=(document.getElementById('itemSearch')?.value||'').toLowerCase();
-      const list=ITEMS.filter(c=>(c.name+c.desc+c.rarity).toLowerCase().includes(q));
-      const cnt=document.getElementById('itemCount');
-      if(cnt) cnt.textContent = list.length ? `${list.length} von ${ITEMS.length} Gegenständen` : 'Keine Treffer';
-      box.innerHTML='';
-      list.forEach(c=>{
-        const card=document.createElement('div');
-        card.className='dm-card';
-        card.innerHTML=`<div class="dm-card-head"><span class="emoji">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">${c.type} · ${c.rarity}</div></div><span class="dm-chip">${c.price}</span></div><div class="text">${c.desc}</div><div class="dm-card-actions"><button type="button" class="mini-button" onclick="openWiki('${c.id}')">📖 Wiki</button><button type="button" class="mini-button" onclick="giveItemToChar('${c.name.replace(/'/g,"")}')">➕ Aufs Inventar</button></div>`;
-        box.appendChild(card);
+    function creatorPick(key, name) {
+      creatorState[key] = name;
+      renderCreator();
+      document.querySelector('#creatorBody .selected').focus();
+    }
+    function creatorAttr(k, d) {
+      creatorState.attrs[k] = Math.max(3, Math.min(20, creatorState.attrs[k] + d));
+      renderCreator();
+      document.querySelector(`#creatorBody [onclick="creatorAttr('${k}',${d})"]`).focus();
+    }
+    function creatorRollAttrs() {
+      ATTR_KEYS.forEach(k => {
+        const rolls = [1, 2, 3, 4].map(() => rollDie(6));
+        creatorState.attrs[k] = rolls.reduce((a, b) => a + b) - Math.min(...rolls);
       });
-      if(!list.length) box.innerHTML='<p class="dm-empty">Kein Gegenstand gefunden. Suchbegriff zurücksetzen?</p>';
+      renderCreator();
     }
-    function giveItemToChar(name){
-      let i=firstFreeInvRow();
-      if(i<0){
-        const vorher=invRowCount;
-        ensureInvRows(invRowCount+1);
-        if(invRowCount>vorher) i=firstFreeInvRow();
+    function creatorStandardArray() {
+      ATTR_KEYS.forEach((k, i) => { creatorState.attrs[k] = [15, 14, 13, 12, 10, 8][i]; });
+      renderCreator();
+    }
+    function creatorPrev() { creatorState.step--; renderCreator(); }
+    function creatorNext() { creatorState.step++; renderCreator(); }
+    function creatorRandom() {
+      const pick = list => list[Math.floor(Math.random() * list.length)].n;
+      creatorState.volk = pick(CREATOR_VOLK);
+      creatorState.klasse = pick(CREATOR_KLASSE);
+      creatorRollAttrs();
+    }
+    async function creatorApply() {
+      const s = creatorState;
+      const slot = getActiveSlotId();
+      let asNew = document.getElementById('creatorNewSlot').checked;
+      if (!asNew && !isBlankCharacter()) {
+        const current = document.getElementById('charaktername').value.trim() || 'Unbenannter Held';
+        const choice = await uiDialog({
+          title: 'Charakter übernehmen',
+          text: `Möchtest du einen neuen Charakter anlegen oder die Grundwerte von „${current}“ überschreiben?`,
+          actions: [
+            { label: 'Abbrechen', value: null, kind: 'inactive' },
+            { label: `„${current}“ überschreiben`, value: 'replace', kind: 'inactive' },
+            { label: 'Als neuen Charakter', value: 'new', focus: true },
+          ],
+        });
+        if (!choice) return;
+        asNew = choice === 'new';
+        if (!asNew && slot !== getActiveSlotId()) { uiToast('Der Charakter wurde inzwischen gewechselt. Bitte versuche es noch einmal.', 'error'); return; }
       }
-      if(i<0){ showPage(4); alert('Inventar voll (max. '+INV_MAX_ROWS+' Zeilen) – bitte selbst eintragen: '+name); return; }
-       const el=document.getElementById('inv-name-'+i);
-       if(!el) { showPage(4); alert('Inventar voll (max. '+INV_MAX_ROWS+' Zeilen) – bitte selbst eintragen: '+name); return; }
-       el.value=name;
-       const anz=document.getElementById('inv-anz-'+i);
-       if(anz&&!anz.value) anz.value=1;
+      if (asNew && !newSlot()) return;
+      const tp = Math.max(1, CREATOR_KLASSE.find(k => k.n === s.klasse).hd + getMod(creatorFinalAttr('KON')));
+      const values = {
+        charaktername: s.name.trim(), hintergrund: s.hintergrund.trim(), gesinnung: s.gesinnung,
+        volk: s.volk, klasse: s.klasse, stufe: 1, bewegungsrate: creatorVolk().speed || 9, tpmax: tp, tpakt: tp,
+      };
+      ATTR_KEYS.forEach(k => { values[attrMap[k]] = creatorFinalAttr(k); });
+      // Was im Assistenten leer blieb, überschreibt nichts auf dem Bogen.
+      Object.keys(values).filter(id => values[id] !== '').forEach(id => { document.getElementById(id).value = values[id]; });
+      updateCalcs();
+      showPage(1);
+      uiToast('Charakter übernommen. Viel Spaß beim Spielen!');
+    }
+
+    /* ---- Kreaturen & Gegenstände ---- */
+    /* Füllt Liste und Trefferzahl zu einem Suchfeld. */
+    function renderSearch(prefix, all, textOf, unit, empty, cardOf) {
+      const q = document.getElementById(prefix + 'Search').value.trim().toLowerCase();
+      const list = all.filter(entry => textOf(entry).toLowerCase().includes(q));
+      document.getElementById(prefix + 'Count').textContent = list.length ? `${list.length} von ${all.length} ${unit}` : 'Keine Treffer';
+      document.getElementById(prefix + 'List').innerHTML = list.map(cardOf).join('') || `<p class="dm-empty">${empty}</p>`;
+    }
+    function renderCreatures() {
+      renderSearch('creature', CREATURES, c => c.name + ' ' + c.desc, 'Kreaturen', 'Keine Kreatur gefunden. Suchbegriff zurücksetzen?', (c) => {
+        const cur = hpOf(c.id, c.hp);
+        const pct = Math.round(100 * cur / c.hp);
+        const hpButton = (delta, label) => `<button type="button" class="${delta < 0 ? 'hp-minus' : 'hp-plus'}" aria-label="${c.name}: ${label}" onclick="dmgHeal('${c.id}',${c.hp},${delta})">${delta < 0 ? '−' : '+'}${Math.abs(delta)}</button>`;
+        return `<div class="dm-card${cur === 0 ? ' defeated' : ''}">
+          <div class="dm-card-head"><span class="emoji" aria-hidden="true">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">HG ${c.cr} · ${c.xp} XP · RK ${c.ac} · ${c.speed}</div></div></div>
+          <div class="stat-row"><span class="dm-chip">STR ${c.str}</span><span class="dm-chip">GES ${c.dex}</span></div>
+          <div class="text">${c.desc}<br><i class="sub">${c.trait}</i></div>
+          <div class="hp-tracker">${hpButton(-5, '5 Schaden')}${hpButton(-1, '1 Schaden')}<span class="hp-val">${cur}/${c.hp}</span>${hpButton(1, '1 heilen')}${hpButton(5, '5 heilen')}</div>
+          <div class="hp-bar" data-state="${pct <= 25 ? 'low' : pct <= 50 ? 'mid' : 'ok'}"><div style="width:${pct}%"></div></div>
+          <div class="dm-card-actions"><button type="button" class="mini-button" onclick="dmgHeal('${c.id}',${c.hp},${c.hp})">Zurücksetzen</button><button type="button" class="mini-button" onclick="openWiki('${c.id}')">Wiki</button><button type="button" class="mini-button" onclick="addMonsterToEncounter('${c.id}')">Zum Kampf</button></div>
+        </div>`;
+      });
+    }
+    function renderItems() {
+      renderSearch('item', ITEMS, c => [c.name, c.desc, c.rarity].join(' '), 'Gegenständen', 'Kein Gegenstand gefunden. Suchbegriff zurücksetzen?', c => `<div class="dm-card">
+          <div class="dm-card-head"><span class="emoji" aria-hidden="true">${c.emoji}</span><div><h3>${c.name}</h3><div class="sub">${c.type} · ${c.rarity}</div></div><span class="dm-chip">${c.price}</span></div>
+          <div class="text">${c.desc}</div>
+          <div class="dm-card-actions"><button type="button" class="mini-button" onclick="openWiki('${c.id}')">Wiki</button><button type="button" class="mini-button" onclick="giveItemToChar('${c.name}')">Ins Inventar legen</button></div>
+        </div>`);
+    }
+    function giveItemToChar(name) {
+      let i = firstFreeInvRow();
+      if (i < 0) { ensureInvRows(invRowCount + 1); i = firstFreeInvRow(); }
+      if (i < 0) {
+        showPage(4);
+        uiToast(`Das Inventar ist voll (max. ${INV_MAX_ROWS} Zeilen). „${name}“ wurde nicht hinzugefügt.`, 'error');
+        return;
+      }
+      document.getElementById('inv-name-' + i).value = name;
+      const count = document.getElementById('inv-anz-' + i);
+      if (!count.value) count.value = 1;
       syncInvRows();
-      save(); showPage(4); alert('➕ „'+name+'“ ins Inventar gelegt (Zeile '+(i+1)+').');
+      save();
+      document.dispatchEvent(new Event('change')); // Traglast in ui.js
+      uiToast(`„${name}“ liegt jetzt im Inventar.`, 'success', { action: 'Ansehen', onAction: () => showPage(4) });
     }
 
     /* ---- Kampfplaner ---- */
-    let encounterRows = [{id:'goblin',count:4}];
-    const XP_TABLE = {1:[25,50,75,100],2:[50,100,150,200],3:[75,150,225,400],4:[125,250,500,750],5:[250,500,750,1100],6:[300,600,900,1400],7:[350,750,1100,1700],8:[450,900,1400,2100],9:[550,1100,1600,2400],10:[600,1200,1900,2800],11:[800,1600,2400,3600],12:[1000,2000,3000,4500],13:[1100,2200,3400,5100],14:[1250,2500,3800,5700],15:[1400,2800,4300,6400],16:[1600,3200,4800,7200],17:[2000,3900,5900,8800],18:[2100,4200,6300,9500],19:[2400,4900,7300,10900],20:[2800,5700,8500,12700]};
-    function loadPartyFromSlots(){
-      const box=document.getElementById('partyList');
-      if(!box) return;
-      const esc = (s)=> (typeof escapeHtml==='function'?escapeHtml(s):String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
-      box.innerHTML='';
-      const idx=getSlotIndex();
-      if(!idx.length){ box.innerHTML='<p class="dm-empty">Noch keine Charaktere angelegt.</p>'; return; }
-      idx.forEach(s=>{
-        let d={}; try{ d=JSON.parse(readSlotRaw(s.id)||'{}'); }catch(e){}
-        const lvl=Math.max(1,Math.min(20,parseInt(d.stufe)||1));
-        const nm=d.charaktername||s.name||'(unbenannt)';
-        const row=document.createElement('label');
-        row.className='dm-row';
-        row.innerHTML=`<input type="checkbox" checked data-plvl="${lvl}"><span class="dm-row-name"><b>${esc(nm)}</b> · Stufe ${lvl}</span><span class="dm-chip">TP ${esc(d.tpmax||'?')}</span>`;
-        box.appendChild(row);
-      });
+    const encounterRows = [{ id: 'goblin', count: 4 }];
+    /* XP-Schwellen je Stufe: leicht, mittel, schwer, tödlich. */
+    const XP_TABLE = {1:[25,50,75,100],2:[50,100,150,200],3:[75,150,225,400],4:[125,250,375,500],5:[250,500,750,1100],6:[300,600,900,1400],7:[350,750,1100,1700],8:[450,900,1400,2100],9:[550,1100,1600,2400],10:[600,1200,1900,2800],11:[800,1600,2400,3600],12:[1000,2000,3000,4500],13:[1100,2200,3400,5100],14:[1250,2500,3800,5700],15:[1400,2800,4300,6400],16:[1600,3200,4800,7200],17:[2000,3900,5900,8800],18:[2100,4200,6300,9500],19:[2400,4900,7300,10900],20:[2800,5700,8500,12700]};
+
+    function loadPartyFromSlots() {
+      const box = document.getElementById('partyList');
+      const skipped = new Set([...box.querySelectorAll('input:not(:checked)')].map(input => input.dataset.slot));
+      box.innerHTML = getSlotIndex().map((s) => {
+        let d = null;
+        try { d = JSON.parse(readSlotRaw(s.id)); } catch (e) { /* beschädigt: mit Vorgabewerten zeigen */ }
+        d = d || {};
+        const lvl = Math.max(1, Math.min(20, parseInt(d.stufe, 10) || 1));
+        return `<label class="dm-row"><input type="checkbox" ${skipped.has(s.id) ? '' : 'checked'} data-slot="${escapeHtml(s.id)}" data-plvl="${lvl}" onchange="refreshEncounter()"><span class="dm-row-name"><b>${escapeHtml(d.charaktername || s.name || 'Unbenannter Held')}</b> · Stufe ${lvl}</span><span class="dm-chip">TP ${escapeHtml(d.tpmax || '?')}</span></label>`;
+      }).join('');
+      refreshEncounter();
     }
-    function addEncounterRow(presetId){
-      encounterRows.push({id:presetId||'goblin',count:1});
+    function addEncounterRow(id = 'goblin') {
+      encounterRows.push({ id, count: 1 });
       renderEncounterRows();
     }
-    function renderEncounterRows(){
-      const box=document.getElementById('encounterList');
-      if(!box) return;
-      box.innerHTML='';
-      encounterRows.forEach((r,i)=>{
-        const div=document.createElement('div');
-        div.className='dm-row';
-        const opts=CREATURES.map(c=>`<option value="${c.id}" ${c.id===r.id?'selected':''}>${c.emoji} ${c.name} (HG ${c.cr})</option>`).join('');
-        div.innerHTML=`<select data-eidx="${i}" class="enc-mon" aria-label="Gegner ${i+1}">${opts}</select><div class="count-stepper"><button type="button" onclick="encCount(${i},-1)" aria-label="Weniger">−</button><span id="enc-count-${i}">${r.count}×</span><button type="button" onclick="encCount(${i},1)" aria-label="Mehr">+</button></div><button type="button" class="mini-button" onclick="encRemove(${i})" aria-label="Zeile entfernen">✕</button>`;
-        box.appendChild(div);
-      });
-      box.querySelectorAll('.enc-mon').forEach(sel=>{
-        sel.onchange=(e)=>{ encounterRows[parseInt(e.target.dataset.eidx)].id=e.target.value; };
-      });
+    function renderEncounterRows() {
+      document.getElementById('encounterList').innerHTML = encounterRows.map((r, i) => `<div class="dm-row">
+          <select aria-label="Gegner ${i + 1}" onchange="encounterRows[${i}].id=this.value; refreshEncounter()">${CREATURES.map(c => `<option value="${c.id}" ${c.id === r.id ? 'selected' : ''}>${c.emoji} ${c.name} (HG ${c.cr})</option>`).join('')}</select>
+          <div class="count-stepper"><button type="button" onclick="encCount(${i},-1)" aria-label="Weniger">−</button><span id="enc-count-${i}">${r.count}×</span><button type="button" onclick="encCount(${i},1)" aria-label="Mehr">+</button></div>
+          <button type="button" class="mini-button" onclick="encRemove(${i})" aria-label="Zeile entfernen">✕</button>
+        </div>`).join('');
+      refreshEncounter();
     }
-    function encCount(i,d){ encounterRows[i].count=Math.max(1,Math.min(30,encounterRows[i].count+d)); renderEncounterRows(); }
-    function encRemove(i){ encounterRows.splice(i,1); if(!encounterRows.length) encounterRows.push({id:'goblin',count:1}); renderEncounterRows(); }
-    function addMonsterToEncounter(id){
-      encounterRows.push({id:id,count:1});
+    function encCount(i, d) {
+      const row = encounterRows[i];
+      row.count = Math.max(1, Math.min(30, row.count + d));
+      document.getElementById('enc-count-' + i).textContent = row.count + '×';
+      refreshEncounter();
+    }
+    function encRemove(i) {
+      encounterRows.splice(i, 1);
+      if (!encounterRows.length) encounterRows.push({ id: 'goblin', count: 1 });
       renderEncounterRows();
-      showPage('DM'); showDMTab('dmFight');
+      document.querySelector('#encounterList .dm-row:last-child .mini-button').focus();
     }
-    function analyzeEncounter(){
-      const partyChecks=[...document.querySelectorAll('#partyList input[type=checkbox]:checked')];
-      const res=document.getElementById('encounterResult');
-      const verdict=document.getElementById('encounterVerdict');
-      if(!partyChecks.length){ if(res) res.innerHTML='<span class="dm-empty">Bitte mindestens einen Charakter in der Gruppe anhaken.</span>'; if(verdict) verdict.style.display='none'; return; }
-      const lvls=partyChecks.map(c=>parseInt(c.dataset.plvl)||1);
-      const n=lvls.length;
-      let easy=0,med=0,hard=0,dead=0;
-      lvls.forEach(l=>{ const t=XP_TABLE[Math.min(20,Math.max(1,l))]; easy+=t[0]; med+=t[1]; hard+=t[2]; dead+=t[3]; });
-      let totalXP=0, count=0;
-      encounterRows.forEach(r=>{ const c=CREATURES.find(x=>x.id===r.id); if(c){ totalXP+=c.xp*r.count; count+=r.count; } });
-      const mult = count<=1?1:count===2?1.5:count<=6?2:count<=10?2.5:count<=14?3:4;
-      const adj=totalXP*mult;
-      let diff='Trivial', color='var(--accent)', advice='Lockere Übung. Gegner erhöhen oder Überraschung einbauen.';
-      if(adj>=dead){ diff='TÖDLICH ☠️'; color='#a02c2c'; advice='Sehr gefährlich! Ein Charakter könnte sterben. Heilung, Fluchtweg oder Verbündete einplanen.'; }
-      else if(adj>=hard){ diff='Schwer ⚔️'; color='#b06a1e'; advice='Fordernd aber schaffbar. Gruppe sollte voll ausgeruht sein & Taktik nutzen.'; }
-      else if(adj>=med){ diff='Mittel 🛡️'; color='#5c7a3a'; advice='Gute Standard-Herausforderung. Ressourcen werden verbraucht.'; }
-      else if(adj>=easy){ diff='Leicht 🌿'; color='#5c7a3a'; advice='Zum Aufwärmen. Passt für erschöpfte Gruppen.'; }
-      const avgLvl=(lvls.reduce((a,b)=>a+b,0)/n).toFixed(1);
-      if(res) res.innerHTML=`<div class="dm-card dm-card-plain"><div class="stat-row"><span class="dm-chip">Gruppe: ${n}</span><span class="dm-chip">Ø Stufe ${avgLvl}</span><span class="dm-chip">Gegner: ${count}</span><span class="dm-chip">Multiplikator ×${mult}</span></div><div class="text">Monster-XP <b>${totalXP}</b> × ${mult} = <b>${adj}</b> angepasste XP</div><div class="stat-row"><span class="dm-chip">Leicht ab ${easy}</span><span class="dm-chip">Mittel ab ${med}</span><span class="dm-chip">Schwer ab ${hard}</span><span class="dm-chip">Tödlich ab ${dead}</span></div></div>`;
-      if(verdict){
-        verdict.style.display='block';
-        verdict.style.borderColor=color;
-        verdict.style.color=color;
-        verdict.innerHTML=`<div>${diff}</div><div class="advice">${advice}</div>`;
+    function addMonsterToEncounter(id) {
+      addEncounterRow(id);
+      showDMTab('dmFight');
+    }
+
+    /* Multiplikator nach Gegnerzahl; kleine Gruppen zählen eine Stufe höher, große eine niedriger. */
+    function encounterMultiplier(enemies, party) {
+      const tier = [1, 2, 6, 10, 14].filter(limit => enemies > limit).length + 1;
+      return [0.5, 1, 1.5, 2, 2.5, 3, 4, 5][tier + (party < 3 ? 1 : party > 5 ? -1 : 0)];
+    }
+    /* Eine schon gezeigte Auswertung an geänderte Eingaben anpassen. */
+    function refreshEncounter() {
+      if (document.getElementById('encounterVerdict').style.display !== 'none') analyzeEncounter();
+    }
+    function analyzeEncounter() {
+      const lvls = [...document.querySelectorAll('#partyList input:checked')].map(c => Number(c.dataset.plvl));
+      const res = document.getElementById('encounterResult');
+      const verdict = document.getElementById('encounterVerdict');
+      if (!lvls.length) {
+        res.innerHTML = '<span class="dm-empty">Bitte mindestens einen Charakter in der Gruppe anhaken.</span>';
+        verdict.style.display = 'none';
+        return;
       }
+      const [easy, med, hard, dead] = [0, 1, 2, 3].map(i => lvls.reduce((sum, l) => sum + XP_TABLE[l][i], 0));
+      const count = encounterRows.reduce((sum, r) => sum + r.count, 0);
+      const totalXP = encounterRows.reduce((sum, r) => sum + r.count * CREATURES.find(c => c.id === r.id).xp, 0);
+      const mult = encounterMultiplier(count, lvls.length);
+      const adj = totalXP * mult;
+      const [diff, color, advice] = adj >= dead ? ['Tödlich', 'var(--hp-low)', 'Sehr gefährlich! Ein Charakter könnte sterben. Heilung, Fluchtweg oder Verbündete einplanen.']
+        : adj >= hard ? ['Schwer', 'var(--hp-mid)', 'Fordernd aber schaffbar. Gruppe sollte voll ausgeruht sein & Taktik nutzen.']
+        : adj >= med ? ['Mittel', 'var(--hp-ok)', 'Gute Standard-Herausforderung. Ressourcen werden verbraucht.']
+        : adj >= easy ? ['Leicht', 'var(--hp-ok)', 'Zum Aufwärmen. Passt für erschöpfte Gruppen.']
+        : ['Trivial', 'var(--accent)', 'Lockere Übung. Gegner erhöhen oder Überraschung einbauen.'];
+      const avgLvl = (lvls.reduce((a, b) => a + b) / lvls.length).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+      const chips = list => `<div class="stat-row">${list.map(t => `<span class="dm-chip">${t}</span>`).join('')}</div>`;
+      const multText = mult.toLocaleString('de-DE');
+      res.innerHTML = `<div class="dm-card dm-card-plain">${chips([`Gruppe: ${lvls.length}`, `Ø Stufe ${avgLvl}`, `Gegner: ${count}`, `Multiplikator ×${multText}`])}<div class="text">Monster-XP <b>${totalXP}</b> × ${multText} = <b>${adj}</b> angepasste XP</div>${chips([`Leicht ab ${easy}`, `Mittel ab ${med}`, `Schwer ab ${hard}`, `Tödlich ab ${dead}`])}</div>`;
+      verdict.style.display = 'block';
+      verdict.style.borderColor = color;
+      verdict.style.color = color;
+      verdict.innerHTML = `<div>${diff}</div><div class="advice">${advice}</div>`;
     }
 
     /* ---- Wiki ---- */
-    let wikiCurrent = '';
-    function wikiEntry(key){ return WIKI[key] || null; }
-    function renderWikiList(){
-      const box=document.getElementById('wikiList');
-      if(!box) return;
-      const q=(document.getElementById('wikiSearch')?.value||'').toLowerCase();
-      const keys=Object.keys(WIKI).filter(k=>(WIKI[k].t+WIKI[k].body).toLowerCase().includes(q));
-      const cnt=document.getElementById('wikiCount');
-      if(cnt) cnt.textContent = keys.length ? `${keys.length} Artikel` : 'Keine Treffer';
-      box.innerHTML='';
-      keys.forEach(k=>{
-        const e=WIKI[k];
-        const d=document.createElement('div');
-        d.className='dm-list-item'+(k===wikiCurrent?' active':'');
-        d.dataset.key=k;
-        d.innerHTML=`<span class="dm-list-emoji">${e.img}</span><span class="dm-list-title">${e.t}</span>`;
-        d.onclick=()=>showWikiArticle(k);
-        box.appendChild(d);
-      });
-      if(!keys.length) box.innerHTML='<p class="dm-empty">Kein Artikel gefunden.</p>';
+    let wikiCurrent = 'goblin';
+    function renderWikiList() {
+      const q = document.getElementById('wikiSearch').value.trim().toLowerCase();
+      const keys = Object.keys(WIKI).filter(k => (WIKI[k].t + ' ' + WIKI[k].body).toLowerCase().includes(q));
+      document.getElementById('wikiCount').textContent = keys.length ? `${keys.length} Artikel` : 'Keine Treffer';
+      document.getElementById('wikiList').innerHTML = keys.map(k =>
+        `<button type="button" class="dm-list-item${k === wikiCurrent ? ' active' : ''}" data-key="${k}" onclick="showWikiArticle('${k}')"><span class="dm-list-emoji" aria-hidden="true">${WIKI[k].img}</span><span class="dm-list-title">${WIKI[k].t}</span></button>`).join('')
+        || '<p class="dm-empty">Kein Artikel gefunden.</p>';
     }
-    function wikiHtml(key){
-      const e=wikiEntry(key);
-      if(!e) return '<p>Kein Artikel gefunden.</p>';
-      const links=(e.links||[]).map(l=>WIKI[l]?`<span class="wiki-link" onclick="openWiki('${l}')">${WIKI[l].img} ${WIKI[l].t}</span>`:'').join(' • ');
-      // Kreatur/Item-Extras
-      const c=CREATURES.find(x=>x.id===key);
-      const it=ITEMS.find(x=>x.id===key);
-      let extra='';
-      if(c) extra=`<div class="stat-row"><span class="dm-chip">HG ${c.cr}</span><span class="dm-chip">${c.xp} XP</span><span class="dm-chip">RK ${c.ac}</span><span class="dm-chip">TP ${c.hp}</span></div>`;
-      if(it) extra=`<div class="sub">${it.type} • ${it.rarity} • ${it.price}</div>`;
-      return `<h2>${e.img} ${e.t}</h2>${extra}<p style="font-size:14px;line-height:1.5;">${e.body}</p>${links?`<p style="font-size:12px;margin-top:8px;">Siehe auch: ${links}</p>`:''}`;
+    function wikiHtml(key) {
+      const e = WIKI[key];
+      const c = CREATURES.find(x => x.id === key);
+      const it = ITEMS.find(x => x.id === key);
+      const facts = c ? `<div class="stat-row">${[`HG ${c.cr}`, `${c.xp} XP`, `RK ${c.ac}`, `TP ${c.hp}`].map(t => `<span class="dm-chip">${t}</span>`).join('')}</div>`
+        : it ? `<div class="sub">${it.type} • ${it.rarity} • ${it.price}</div>` : '';
+      const links = e.links.map(l => `<button type="button" class="wiki-link" onclick="openWiki('${l}')">${WIKI[l].t}</button>`).join(' • ');
+      return `<h2>${e.img} ${e.t}</h2>${facts}<p style="font-size:14px;line-height:1.5;">${e.body}</p><p style="font-size:12px;margin-top:8px;">Siehe auch: ${links}</p>`;
     }
-    function showWikiArticle(key){
+    function showWikiArticle(key) {
       wikiCurrent = key;
-      const a=document.getElementById('wikiArticle');
-      if(a) a.innerHTML=wikiHtml(key);
-      document.querySelectorAll('#wikiList .dm-list-item').forEach(el=>{
-        el.classList.toggle('active', el.dataset.key === key);
-      });
+      document.getElementById('wikiArticle').innerHTML = wikiHtml(key);
+      document.querySelectorAll('#wikiList .dm-list-item').forEach(el => el.classList.toggle('active', el.dataset.key === key));
     }
-    function openWiki(key){
-      const t=document.getElementById('wikiPopupTitle');
-      const b=document.getElementById('wikiPopupBody');
-      const o=document.getElementById('wikiOverlay');
-      const e=wikiEntry(key);
-      if(!e){
-        // Fallback: Kreatur/Item ohne Wiki-Eintrag generisch zeigen
-        const c=CREATURES.find(x=>x.id===key);
-        const it=ITEMS.find(x=>x.id===key);
-        if(t) t.textContent=(c?c.name:it?it.name:key).toUpperCase();
-        if(b) b.innerHTML=c?`<h2>${c.emoji} ${c.name}</h2><p>${c.desc} ${c.trait}</p>`:it?`<h2>${it.emoji} ${it.name}</h2><p>${it.desc}</p>`:'<p>Kein Artikel.</p>';
-      } else {
-        if(t) t.textContent='📖 '+e.t.toUpperCase();
-        if(b) b.innerHTML=wikiHtml(key);
-      }
-      if(o) o.classList.add('active');
+    function openWiki(key) {
+      document.getElementById('wikiPopupBody').innerHTML = wikiHtml(key);
+      document.getElementById('wikiOverlay').classList.add('active');
     }
-    function closeWiki(){ document.getElementById('wikiOverlay')?.classList.remove('active'); }
+    function closeWiki() { document.getElementById('wikiOverlay').classList.remove('active'); }
 
-    function initDM(){
-      if(!dmInitDone){
-        dmInitDone=true;
-        bindDMTabs();
-        renderDiceSelect(); buildDiceCube(20,null);
-        renderCreator(); renderCreatures(); renderItems();
-        loadPartyFromSlots(); renderEncounterRows(); renderWikiList();
-        showWikiArticle('goblin');
-        let saved='dmDice';
-        try{ saved=localStorage.getItem('dndDM_Tab')||'dmDice'; }catch(e){}
-        showDMTab(saved, false);
-        threeInitDice();
-      }
+    let dmInitDone = false;
+    function initDM() {
+      if (dmInitDone) return;
+      dmInitDone = true;
+      bindDMTabs();
+      selectDie(20);
+      renderCreator();
+      renderCreatures();
+      renderItems();
+      renderEncounterRows();
+      renderWikiList();
+      showWikiArticle(wikiCurrent);
+      let saved = 'dmDice';
+      try { saved = localStorage.getItem('dndDM_Tab'); } catch (e) { /* Vorgabe */ }
+      showDMTab(saved);
     }
 
-    /* ---- DM-State von anderen Geraeten (Cloud-Sync) und Tabs uebernehmen ----
-     * Nur lesen und anzeigen, nie speichern: sonst loest jedes Update einen Upload aus. */
-    function refreshDmHP(){
+    /* ---- DM-State von anderen Geräten (Cloud-Sync) und Tabs übernehmen ----
+     * Nur lesen und anzeigen, nie speichern: sonst löst jedes Update einen Upload aus. */
+    function refreshDmHP() {
       dmHP = readDmHP();
       if (dmInitDone) renderCreatures();
     }

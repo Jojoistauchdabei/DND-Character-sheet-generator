@@ -1,4 +1,4 @@
-﻿import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -7,32 +7,54 @@ const supabase = createClient(supabaseUrl, serviceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
 
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
 
-function toDayKey(iso: string): string {
-  const d = new Date(iso);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
+const toDayKey = (iso: string) => new Date(iso).toISOString().slice(0, 10);
 
 function lastNDays(n: number): string[] {
   const now = new Date();
   const days: string[] = [];
   for (let i = n - 1; i >= 0; i--) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
-    days.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`);
+    days.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i)).toISOString().slice(0, 10));
   }
   return days;
 }
 
+type Row = { user_id: string; updated_at: string };
+type Sheet = Row & { klasse: string | null; stufe: string | null; charaktername: string | null };
+
+/* Die API liefert höchstens 1000 Zeilen je Abfrage. */
+async function fetchAll<T>(table: string, columns: string): Promise<T[]> {
+  const rows: T[] = [];
+  const size = 1000;
+  for (let from = 0; ; from += size) {
+    const { data, error } = await supabase.from(table).select(columns)
+      .order("updated_at", { ascending: false }).order("user_id").range(from, from + size - 1);
+    if (error) throw new Error(`${table}: ${error.message}`);
+    rows.push(...(data as unknown as T[]));
+    if (data.length < size) return rows;
+  }
+}
+
+function countBy(values: string[]): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  values.forEach((v) => counts.set(v, (counts.get(v) ?? 0) + 1));
+  return [...counts];
+}
+
 Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   const authHeader = req.headers.get("Authorization") ?? "";
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   if (!token) return jsonResponse({ error: "missing_token" }, 401);
@@ -40,6 +62,8 @@ Deno.serve(async (req: Request) => {
   const { data: userData, error: userError } = await supabase.auth.getUser(token);
   if (userError || !userData || !userData.user) return jsonResponse({ error: "unauthorized" }, 401);
 
+  // Eine unbestätigte Adresse beweist nicht, dass sie dem Konto gehört.
+  if (!userData.user.email_confirmed_at) return jsonResponse({ error: "forbidden" }, 403);
   const email = String(userData.user.email ?? "").toLowerCase();
   const { data: adminRow, error: adminError } = await supabase
     .from("admins")
@@ -49,9 +73,7 @@ Deno.serve(async (req: Request) => {
   if (adminError) return jsonResponse({ error: "admin_check_failed", message: adminError.message }, 500);
   if (!adminRow) return jsonResponse({ error: "forbidden" }, 403);
 
-  const DAY_MS = 24 * 60 * 60 * 1000;
-  const now = new Date();
-  const cutoff = now.getTime() - 30 * DAY_MS;
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
 
   const users: Array<Record<string, unknown>> = [];
   let page = 1;
@@ -65,12 +87,6 @@ Deno.serve(async (req: Request) => {
     page += 1;
   }
 
-  const totalUsers = users.length;
-  const activeUsers30d = users.filter((u) => {
-    const ts = u.last_sign_in_at ? new Date(String(u.last_sign_in_at)).getTime() : 0;
-    return ts > cutoff;
-  }).length;
-
   const emailById = new Map<string, string>();
   users.forEach((u) => {
     const id = String(u.id ?? "");
@@ -78,103 +94,52 @@ Deno.serve(async (req: Request) => {
     if (id && mail) emailById.set(id, mail);
   });
 
-  const { data: sheetsData, error: sheetsError } = await supabase
-    .from("sheets")
-    .select("user_id, slot_id, name, data, updated_at")
-    .order("updated_at", { ascending: false });
-  if (sheetsError) return jsonResponse({ error: "sheets_failed", message: sheetsError.message }, 500);
-  const sheets = (sheetsData ?? []) as Array<Record<string, unknown>>;
+  let sheets: Sheet[];
+  let dmStates: Row[];
+  try {
+    [sheets, dmStates] = await Promise.all([
+      fetchAll<Sheet>("sheets", "user_id, updated_at, klasse:data->>klasse, stufe:data->>stufe, charaktername:data->>charaktername"),
+      fetchAll<Row>("dm_state", "user_id, updated_at"),
+    ]);
+  } catch (e) {
+    return jsonResponse({ error: "query_failed", message: (e as Error).message }, 500);
+  }
 
-  const { data: dmData, error: dmError } = await supabase
-    .from("dm_state")
-    .select("user_id, data, updated_at");
-  if (dmError) return jsonResponse({ error: "dm_failed", message: dmError.message }, 500);
-  const dmStates = (dmData ?? []) as Array<Record<string, unknown>>;
-
-  const usersWithCharacters = new Set<string>();
-  sheets.forEach((s) => { const uid = String(s.user_id ?? ""); if (uid) usersWithCharacters.add(uid); });
-  const usersWithDm = new Set<string>();
-  dmStates.forEach((d) => { const uid = String(d.user_id ?? ""); if (uid) usersWithDm.add(uid); });
+  // Aktiv ist, wer sich angemeldet oder etwas geändert hat. Eine offene Sitzung meldet sich nicht neu an.
+  const activeIds = new Set([...sheets, ...dmStates].filter((r) => new Date(r.updated_at).getTime() > cutoff).map((r) => r.user_id));
+  const activeUsers30d = users.filter((u) =>
+    activeIds.has(String(u.id)) || (u.last_sign_in_at && new Date(String(u.last_sign_in_at)).getTime() > cutoff)
+  ).length;
 
   const days = lastNDays(30);
-  const signupsByDay = days.map((d) => ({ date: d, count: 0 }));
-  users.forEach((u) => {
-    const created = u.created_at ? String(u.created_at) : "";
-    if (!created) return;
-    const entry = signupsByDay.find((e) => e.date === toDayKey(created));
-    if (entry) entry.count += 1;
-  });
+  const perDay = (dates: string[]) => {
+    const counts = new Map(countBy(dates.map(toDayKey)));
+    return days.map((date) => ({ date, count: counts.get(date) ?? 0 }));
+  };
 
-  const updatesByDay = days.map((d) => ({ date: d, count: 0 }));
-  sheets.forEach((s) => {
-    const updated = s.updated_at ? String(s.updated_at) : "";
-    if (!updated) return;
-    const ts = new Date(updated).getTime();
-    if (ts <= cutoff) return;
-    const entry = updatesByDay.find((e) => e.date === toDayKey(updated));
-    if (entry) entry.count += 1;
-  });
-
-  const dmUpdatesByDay = days.map((d) => ({ date: d, count: 0 }));
-  dmStates.forEach((d) => {
-    const updated = d.updated_at ? String(d.updated_at) : "";
-    if (!updated) return;
-    const ts = new Date(updated).getTime();
-    if (ts <= cutoff) return;
-    const entry = dmUpdatesByDay.find((e) => e.date === toDayKey(updated));
-    if (entry) entry.count += 1;
-  });
-
-  const classMap = new Map<string, number>();
-  sheets.forEach((s) => {
-    const dataObj = (s.data ?? {}) as Record<string, unknown>;
-    const k = String(dataObj?.klasse ?? "") || "Unbekannt";
-    classMap.set(k, (classMap.get(k) ?? 0) + 1);
-  });
-  const classDistribution = Array.from(classMap.entries())
+  const classDistribution = countBy(sheets.map((s) => s.klasse || "Unbekannt"))
     .map(([klasse, count]) => ({ klasse, count }))
     .sort((a, b) => b.count - a.count)
     .slice(0, 10);
-
-  const levelMap = new Map<string, number>();
-  sheets.forEach((s) => {
-    const dataObj = (s.data ?? {}) as Record<string, unknown>;
-    const lv = String(dataObj?.stufe ?? "");
-    levelMap.set(lv, (levelMap.get(lv) ?? 0) + 1);
-  });
-  const levelDistribution = Array.from(levelMap.entries())
+  const levelDistribution = countBy(sheets.map((s) => s.stufe ?? ""))
     .map(([stufe, count]) => ({ stufe, count }))
-    .sort((a, b) => Number(b.stufe) - Number(a.stufe))
-    .slice(0, 10);
+    .sort((a, b) => Number(a.stufe) - Number(b.stufe));
 
-  const topCharacters = sheets.slice(0, 10).map((s) => {
-    const dataObj = (s.data ?? {}) as Record<string, unknown>;
-    return {
-      user_id: String(s.user_id ?? ""),
-      email: emailById.get(String(s.user_id ?? "")) ?? "",
-      name: String((s.name as string) ?? ""),
-      slot_id: String(s.slot_id ?? ""),
-      charaktername: String(dataObj?.charaktername ?? ""),
-      klasse: String(dataObj?.klasse ?? ""),
-      stufe: Number(dataObj?.stufe ?? 0),
-      updated_at: String(s.updated_at ?? ""),
-    };
-  });
+  const topCharacters = sheets.slice(0, 10).map(({ user_id, ...s }) => ({ ...s, email: emailById.get(user_id) ?? "" }));
+  const owners = new Set(sheets.map((s) => s.user_id)).size;
 
   return jsonResponse({
     generated_at: new Date().toISOString(),
     overview: {
-      totalUsers,
+      totalUsers: users.length,
       activeUsers30d,
       totalCharacters: sheets.length,
-      charactersPerUser: usersWithCharacters.size > 0 ? sheets.length / usersWithCharacters.size : 0,
-      usersWithCharacters: usersWithCharacters.size,
+      charactersPerUser: owners ? sheets.length / owners : 0,
       totalDmStates: dmStates.length,
-      usersWithDm: usersWithDm.size,
     },
-    signupsByDay,
-    updatesByDay,
-    dmUpdatesByDay,
+    signupsByDay: perDay(users.map((u) => String(u.created_at))),
+    updatesByDay: perDay(sheets.map((s) => s.updated_at)),
+    dmUpdatesByDay: perDay(dmStates.map((d) => d.updated_at)),
     classDistribution,
     levelDistribution,
     topCharacters,

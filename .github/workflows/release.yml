@@ -11,12 +11,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release-Tag (z. B. v1.0.0)'
+        description: 'Vorhandener Release-Tag (z. B. v1.0.0)'
         required: true
-        default: 'v1.0.0'
 
 env:
   PUBLISH: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -33,14 +33,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: windows-latest
-            args: ''
-          - platform: ubuntu-latest
-            args: ''
+        platform: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       # Der Azure-Mirror liefert gelegentlich nur ~95 kB/s (dann 6-13 min statt 20 s).
       - name: Runner-Image fuer apt-Cache bestimmen
@@ -91,8 +89,17 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: dist/ bauen
-        run: npm run build:dist
+      # Android nimmt Updates nur mit hoeherer Version an.
+      - name: Version aus dem Tag uebernehmen
+        if: env.PUBLISH == 'true'
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs"), file = "src-tauri/tauri.conf.json";
+            const version = process.env.TAG.replace(/^v/, "");
+            if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Tag muss vX.Y.Z heissen: " + process.env.TAG);
+            fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), version }, null, 2));
+          '
 
       - name: Tauri bauen + Release befuellen
         uses: tauri-apps/tauri-action@v0
@@ -100,12 +107,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           # Ohne tagName baut die Action nur und legt kein Release an.
-          tagName: ${{ env.PUBLISH == 'true' && (inputs.tag || github.ref_name) || '' }}
-          releaseName: 'D&D Charakterbogen ${{ github.ref_name }}'
-          releaseBody: 'Windows-Installer (.exe), Linux AppImage und Android-APK in den Assets. Siehe Hinweise unten.'
+          tagName: ${{ env.PUBLISH == 'true' && env.TAG || '' }}
+          releaseName: 'D&D Charakterbogen ${{ env.TAG }}'
+          releaseBody: 'Windows-Installer (.exe), Linux AppImage und Android-APK in den Assets.'
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
 
       - name: Paketgroessen in Job-Summary
         shell: bash
@@ -114,13 +120,18 @@ jobs:
             matrix.platform == 'windows-latest' && 'Windows' || 'Linux'
           }})" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          find src-tauri/target/release/bundle -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -exec ls -lh {} \; 2>/dev/null | awk '{print $5, $NF}' >> $GITHUB_STEP_SUMMARY
+          find src-tauri/target/release/bundle -type f \( -name '*.exe' -o -name '*.AppImage' \) -exec ls -lh {} \; 2>/dev/null | awk '{print $5, $NF}' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
 
   android:
+    # Der Desktop-Job legt das Release an. Laeuft auch, wenn nur eine Plattform scheitert.
+    needs: desktop
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -156,11 +167,22 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: dist/ bauen
-        run: npm run build:dist
+      # Android nimmt Updates nur mit hoeherer Version an.
+      - name: Version aus dem Tag uebernehmen
+        if: env.PUBLISH == 'true'
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs"), file = "src-tauri/tauri.conf.json";
+            const version = process.env.TAG.replace(/^v/, "");
+            if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Tag muss vX.Y.Z heissen: " + process.env.TAG);
+            fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), version }, null, 2));
+          '
 
       - name: Tauri Android initialisieren
-        run: npx tauri android init --skip-targets-install
+        run: |
+          npx tauri android init --skip-targets-install
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
 
       - name: Keystore vorbereiten (Secret oder Bootstrap)
         env:
@@ -177,7 +199,8 @@ jobs:
             keytool -genkeypair -v -keystore $ANDROID_DIR/keystore.jks -alias dnd -keyalg RSA -keysize 2048 -validity 10000 -storepass dndbootstrap -keypass dndbootstrap -dname "CN=DnD Charakterbogen, OU=DnD, O=DnD, L=Internet, C=DE"
           fi
           echo "keyAlias=${ANDROID_KEY_ALIAS:-dnd}" > $ANDROID_DIR/keystore.properties
-          echo "password=${ANDROID_KEY_PASSWORD:-dndbootstrap}" >> $ANDROID_DIR/keystore.properties
+          echo "keyPassword=${ANDROID_KEY_PASSWORD:-dndbootstrap}" >> $ANDROID_DIR/keystore.properties
+          echo "storePassword=${ANDROID_KEYSTORE_PASSWORD:-${ANDROID_KEY_PASSWORD:-dndbootstrap}}" >> $ANDROID_DIR/keystore.properties
           echo "storeFile=$PWD/$ANDROID_DIR/keystore.jks" >> $ANDROID_DIR/keystore.properties
 
       - name: Gradle-Signing konfigurieren
@@ -187,16 +210,12 @@ jobs:
           android {
               signingConfigs {
                   create("cicirelease") {
-                      val kpFile = rootProject.file("keystore.properties")
-                      if (kpFile.exists()) {
-                          val map = kpFile.readLines()
-                              .filter { it.contains('=') }
-                              .associate { val i = it.indexOf('='); it.substring(0, i).trim() to it.substring(i + 1).trim() }
-                          keyAlias = map["keyAlias"] ?: ""
-                          keyPassword = map["password"] ?: ""
-                          storeFile = map["storeFile"]?.let { file(it) }
-                          storePassword = map["password"] ?: ""
-                      }
+                      val props = rootProject.file("keystore.properties").readLines()
+                          .associate { it.substringBefore('=') to it.substringAfter('=') }
+                      keyAlias = props.getValue("keyAlias")
+                      keyPassword = props.getValue("keyPassword")
+                      storeFile = file(props.getValue("storeFile"))
+                      storePassword = props.getValue("storePassword")
                   }
               }
               buildTypes {
@@ -235,13 +254,12 @@ jobs:
       - name: APK umbenennen
         run: |
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
-          cp "$APK" DnD-Charakterbogen-${{ inputs.tag || github.ref_name }}-android.apk
+          cp "$APK" "DnD-Charakterbogen-$TAG-android.apk"
 
       - name: Paketgroessen in Job-Summary
         run: |
           echo "## Android-Pakete" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -exec ls -lh {} \; | awk '{print $5, $NF}' >> $GITHUB_STEP_SUMMARY
           ls -lh DnD-Charakterbogen-*-android.apk >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
 
@@ -249,37 +267,20 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG=${{ inputs.tag || github.ref_name }}
-          for i in $(seq 30); do
-            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
-            echo "Release $TAG existiert noch nicht (Desktop-Job laeuft noch) - warte ..."
-            sleep 20
-          done
-          gh release upload "$TAG" DnD-Charakterbogen-*-android.apk --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" DnD-Charakterbogen-*-android.apk --clobber --repo "$GITHUB_REPOSITORY"
 
   security:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
+          ref: ${{ inputs.tag || github.ref }}
 
       # Fertiges Binary statt "cargo install" (sonst ~2-3 min Kompilieren pro Release).
       - name: cargo-audit installieren
         uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-audit@0.23.0
-
-      - name: npm audit (Laufzeit-Abhaengigkeiten)
-        run: npm audit --omit=dev || true
-
-      - name: Cargo-Lockfile erzeugen
-        working-directory: src-tauri
-        run: cargo generate-lockfile
 
       - name: Rust-Abhaengigkeiten auditen (RustSec)
         uses: rustsec/audit-check@v2
