@@ -58,7 +58,8 @@ end $$;
 
 -- Neue Supabase-Projekte geben Tabellen nicht mehr von selbst fuer die API frei.
 grant select, insert, update, delete on public.sheets, public.dm_state to authenticated;
-grant select on public.sheets, public.dm_state to service_role;
+-- delete braucht die Edge Function delete-account.
+grant select, delete on public.sheets, public.dm_state to service_role;
 
 -- ------------------------------------------------------------
 -- Row Level Security: Jeder User sieht NUR seine eigenen Daten

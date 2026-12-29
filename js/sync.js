@@ -112,7 +112,8 @@
     const el = document.getElementById('authStatus');
     if (user) {
       el.innerHTML = '<span class="auth-user">' + escapeHtml(user.email) + '</span>' +
-        '<button type="button" class="inactive" onclick="dndSignOut()">Abmelden</button>';
+        '<button type="button" class="inactive" onclick="dndSignOut()">Abmelden</button>' +
+        '<button type="button" class="link-button" onclick="dndDeleteAccount()">Konto löschen</button>';
     } else {
       el.innerHTML = '<button type="button" onclick="openAuthModal()">Anmelden</button>';
     }
@@ -236,6 +237,41 @@
     const { error } = await client.auth.signOut({ scope: 'local' });
     if (error) { uiToast('Abmelden hat nicht geklappt. Bitte versuche es noch einmal.', 'error'); return; }
     localStorage.removeItem('dndAdmin');
+    location.reload();
+  };
+
+  let deletingAccount = false; // hält startSync auf, auch wenn die Sitzung dabei erneuert wird
+  window.dndDeleteAccount = async function () {
+    if (!user) return;
+    const uid = user.id;
+    const ok = await uiDialog({
+      title: 'Konto endgültig löschen?',
+      text: `Das Konto ${user.email} und alle Charaktere in der Cloud werden gelöscht. Das lässt sich nicht rückgängig machen. Charaktere auf diesem Gerät bleiben hier erhalten.`,
+      actions: [
+        { label: 'Abbrechen', value: false, kind: 'inactive', focus: true },
+        { label: 'Konto löschen', value: true },
+      ],
+    });
+    if (!ok || !user || user.id !== uid) return;
+    // Während des Löschens nichts hochladen und nichts von der leeren Cloud übernehmen.
+    const account = user;
+    deletingAccount = true;
+    stopSync();
+    const { error } = await client.functions.invoke('delete-account', { method: 'POST' });
+    if (error) {
+      console.warn('Konto löschen fehlgeschlagen:', error.message);
+      deletingAccount = false;
+      startSync(account);
+      uiToast('Dein Konto konnte nicht gelöscht werden. Bitte versuche es später noch einmal.', 'error', { sticky: true });
+      return;
+    }
+    // Abgleichstand vergessen: Sonst hielte die nächste Anmeldung mit einem anderen Konto
+    // die Charaktere hier für anderswo gesichert und würde sie entfernen.
+    const { parked } = readMeta();
+    delete parked[uid];
+    localStorage.setItem(META_KEY, JSON.stringify({ parked }));
+    localStorage.removeItem('dndAdmin');
+    await client.auth.signOut({ scope: 'local' }).catch(() => {});
     location.reload();
   };
 
@@ -627,6 +663,7 @@
   }
 
   function startSync(u) {
+    if (deletingAccount) return;
     if (user && user.id === u.id) return;
     if (user) stopSync();
     user = u;
