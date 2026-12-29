@@ -137,7 +137,7 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > $ANDROID_DIR/keystore.jks
           else
-            echo "::warning::Keine ANDROID_KEYSTORE_* Secrets gesetzt - es wird ein Bootstrap-Keystore erzeugt (als Artifact hochgeladen)."
+            echo "::warning::Keine ANDROID_KEYSTORE_* Secrets gesetzt - es wird ein Bootstrap-Keystore erzeugt."
             keytool -genkeypair -v -keystore $ANDROID_DIR/keystore.jks -alias dnd -keyalg RSA -keysize 2048 -validity 10000 -storepass dndbootstrap -keypass dndbootstrap -dname "CN=DnD Charakterbogen, OU=DnD, O=DnD, L=Internet, C=DE"
           fi
           echo "keyAlias=${ANDROID_KEY_ALIAS:-dnd}" > $ANDROID_DIR/keystore.properties
@@ -173,14 +173,6 @@ jobs:
 
       - name: APK bauen (arm64)
         run: npx tauri android build --apk --target aarch64
-
-      - name: Keystore als Artifact sichern
-        if: env.ANDROID_KEYSTORE_BASE64 == ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-keystore
-          path: src-tauri/gen/android/keystore.jks
-          retention-days: 7
 
       - name: APK umbenennen
         run: |
