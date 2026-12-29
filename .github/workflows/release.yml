@@ -34,9 +34,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'ubuntu-latest' && 'x86_64-unknown-linux-gnu' || 'x86_64-pc-windows-msvc' }}
+      # Rust stable ist auf den GitHub-Runnern vorinstalliert.
+      - name: Rust-Version anzeigen
+        run: rustc --version
 
       - name: Linux-Abhaengigkeiten (WebKitGTK)
         if: matrix.platform == 'ubuntu-latest'
@@ -86,9 +86,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      # Rust stable ist vorinstalliert; gebaut wird nur arm64.
+      - name: Rust-Target fuer Android
+        run: rustup target add aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -99,12 +99,17 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Android SDK-Lizenzen + NDK installieren
+      # Das Runner-Image bringt NDK 27 LTS mit; nur ohne NDK 27 wird installiert.
+      - name: Android NDK 27 bereitstellen
         run: |
-          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-          yes | $SDKM --licenses >/dev/null
-          $SDKM --install "ndk;27.0.12077973" >/dev/null
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> $GITHUB_ENV
+          NDK=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -name '27.*' 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK" ]; then
+            SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+            yes | $SDKM --licenses >/dev/null
+            $SDKM --install "ndk;27.0.12077973" >/dev/null
+            NDK=$ANDROID_HOME/ndk/27.0.12077973
+          fi
+          echo "NDK_HOME=$NDK" >> $GITHUB_ENV
 
       - name: npm ci
         run: npm ci
@@ -113,7 +118,7 @@ jobs:
         run: npm run build:dist
 
       - name: Tauri Android initialisieren
-        run: npx tauri android init
+        run: npx tauri android init --skip-targets-install
 
       - name: Keystore vorbereiten (Secret oder Bootstrap)
         env:
