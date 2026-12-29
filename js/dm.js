@@ -140,6 +140,8 @@
     try { dmHP = JSON.parse(localStorage.getItem('dndDM_HP') || '{}'); } catch(e){ dmHP = {}; }
     function saveDmHP(){
       try{ localStorage.setItem('dndDM_HP', JSON.stringify(dmHP)); }catch(e){}
+      const early = window.__dndLocal.early;
+      if (early) early.edited.add('#dm');
       if (window.__cloudSync) window.__cloudSync.saveDmState();
     }
      function hpOf(id, max){ if(dmHP[id]==null || dmHP[id] > max || dmHP[id] < 0) dmHP[id]=max; return dmHP[id]; }
@@ -639,6 +641,7 @@
         save();
         const id=newSlotId();
         try{ writeSlot(id,{}); }catch(e){ alert('Kein Speicherplatz.'); return; }
+        noteEdit(id, {});
         const idx=getSlotIndex(); idx.push({id:id,name:creatorState.name||''}); setSlotIndex(idx); setActiveSlotId(id);
         resetForm(); renderSlotOptions();
       } else if(hasActiveCharacter()){

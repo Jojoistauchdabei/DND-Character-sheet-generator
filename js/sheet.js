@@ -367,6 +367,7 @@
         alert('Kein Speicherplatz für einen neuen Charakter. Bitte alte Charaktere löschen, Bilder entfernen oder als JSON/PDF exportieren.');
         return;
       }
+      noteEdit(id, {});
       const idx = getSlotIndex();
       idx.push({ id: id, name: '' });
       setSlotIndex(idx);
@@ -384,6 +385,7 @@
       if (!window.confirm('Diesen Charakter wirklich löschen?')) return;
       const id = getActiveSlotId();
       localStorage.removeItem(slotKeyOf(id));
+      if (early) { early.deleted.add(id); early.edited.delete(id); }
       if (window.__cloudSync) window.__cloudSync.onLocalDelete(id);
       const rest = idx.filter(s => s.id !== id);
       setSlotIndex(rest);
@@ -503,6 +505,7 @@
       } catch (err) {
         recoverAndRetrySave(id, data, err);
       }
+      noteEdit(id, data);
       notifySyncChange(id);
     }
 
@@ -621,6 +624,8 @@
           }
         });
         if (!changed) return;
+        // Keine Eingabe: auch der verkleinerte Stand gilt als unveraendert.
+        if (early && early.start.has(id) && !early.edited.has(id)) early.start.get(id).push(JSON.stringify(fresh));
         try { writeSlot(id, fresh); } catch (e) { console.error('Automatische Bildverkleinerung fehlgeschlagen:', e); }
       });
     }
@@ -790,8 +795,28 @@
     window.__dndLocal = {
       SLOT_PREFIX, SLOT_INDEX_KEY, SLOT_ACTIVE_KEY,
       readSlotRaw, writeSlot, getSlotIndex, setSlotIndex,
-      getActiveSlotId, setActiveSlotId, renderSlotOptions, load,
+      getActiveSlotId, setActiveSlotId, renderSlotOptions, load, trackEdits,
+      get early() { return early; },
     };
+
+    /* Merkt sich ab Seitenstart, bis der erste Cloud-Abgleich durch ist, was hier wirklich
+     * geaendert ('#dm' = DM-Stand) oder geloescht wurde. save() laeuft auch ohne Eingabe (Start,
+     * Charakterwechsel), darum zaehlt der Inhalt: start = erster gespeicherter Stand je Slot. */
+    function newEarly() { return { start: new Map(), edited: new Set(), deleted: new Set() }; }
+    let early = newEarly();
+
+    function noteEdit(id, data) {
+      if (!early || !id) return;
+      const raw = JSON.stringify(data);
+      if (!early.start.has(id)) early.start.set(id, [raw]);
+      if (early.start.get(id).includes(raw)) early.edited.delete(id);
+      else early.edited.add(id);
+    }
+
+    function trackEdits(on) {
+      early = on ? newEarly() : null;
+      if (on) noteEdit(getActiveSlotId(), collectData());
+    }
 
     /* Meldet eine lokale Änderung an das Sync-Modul. Ohne Anmeldung ist
      * __cloudSync nicht belegt – die App bleibt dann rein lokal. */

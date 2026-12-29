@@ -6,7 +6,7 @@
   if (typeof supabase === 'undefined') return;
   if (typeof SUPABASE_URL === 'undefined' || typeof SUPABASE_ANON_KEY === 'undefined') return;
   const L = window.__dndLocal;
-  if (!L) return;
+  if (!L || !L.trackEdits) return; // aeltere sheet.js waehrend eines App-Updates
 
   const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   window.__supabase = client;
@@ -432,6 +432,9 @@
     (rows || []).forEach(row => {
       if (!isValidSlotId(row && row.slot_id)) return;
       remoteIds.add(row.slot_id);
+      // Seit Seitenstart hier geloescht oder wirklich geaendert: der lokale Stand gewinnt.
+      if (L.early && L.early.deleted.has(row.slot_id)) return;
+      if (L.early && L.early.edited.has(row.slot_id)) { forget(row.slot_id); dirty.add(row.slot_id); return; }
       const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
       if (r.touched) activeTouched = true;
     });
@@ -442,6 +445,8 @@
       L.setActiveSlotId(idx[0].id);
       activeTouched = true;
     }
+    // Sofort neu laden: sonst speichert ein Charakterwechsel das alte Formular ueber den neuen Stand.
+    if (activeTouched) reloadActive();
 
     let dmTouched = false;
     try {
@@ -452,7 +457,8 @@
         const sure = unchanged(before, DM);
         forget(DM);
         const metaIso = m.dm || '';
-        if (dmRow && dmRow.updated_at && new Date(dmRow.updated_at) > new Date(metaIso || 0)) {
+        const edited = L.early && L.early.edited.has(DM);
+        if (!edited && dmRow && dmRow.updated_at && new Date(dmRow.updated_at) > new Date(metaIso || 0)) {
           try {
             localStorage.setItem('dndDM_HP', JSON.stringify(dmRow.data));
           } catch (e) {}
@@ -468,7 +474,6 @@
     } catch (e) {}
 
     L.renderSlotOptions();
-    if (activeTouched) reloadActive();
     if (dmTouched) document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
 
     if ([...dirty].length || dmDirty) schedulePush();
@@ -477,16 +482,23 @@
   async function startSync(u) {
     if (user) return;
     user = u;
+    if (!L.early) L.trackEdits(true); // Anmeldung auf der offenen Seite
+    const early = L.early;
+    early.deleted.forEach(id => window.__cloudSync.onLocalDelete(id));
+    early.edited.forEach(id => { if (id === DM) dmDirty = true; else dirty.add(id); });
+    if (early.edited.size) schedulePush();
     updateAuthUI();
     try { await pullMerge(); } catch (e) {
       console.warn('Cloud-Sync (Pull) fehlgeschlagen:', (e && e.message) || e);
     }
+    if (L.early === early) L.trackEdits(false);
     try { await flushPush(); } catch (e) {}
     subscribeRealtime();
   }
   function stopSync() {
     unsubscribeRealtime();
     user = null;
+    L.trackEdits(false);
     flushing = null;
     nextPushAt = 0;
     dirty.clear();
@@ -502,6 +514,8 @@
     get enabled() { return !!user; },
     onLocalChange(id) {
       if (!user || !isValidSlotId(id)) return;
+      // Vor dem ersten Abgleich nur Angesehenes nicht hochladen: die Cloud kann neuer sein.
+      if (L.early && !L.early.edited.has(id) && !cloud(id).rev) return;
       dirty.add(id);
       schedulePush();
     },
@@ -533,9 +547,12 @@
     else if (event === 'SIGNED_OUT') stopSync();
   });
 
-  client.auth.getSession().then(({ data }) => {
+  client.auth.getSession().then(({ data, error }) => {
     if (data && data.session && data.session.user) startSync(data.session.user);
-    else updateAuthUI();
+    else {
+      if (!error && !user) L.trackEdits(false); // abgemeldet
+      updateAuthUI();
+    }
   }).catch(() => updateAuthUI());
 
   window.addEventListener('online', () => { if (user && (flushing || dirty.size || dmDirty)) schedulePush(); });
