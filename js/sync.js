@@ -12,9 +12,12 @@
   window.__supabase = client;
   const META_KEY = 'dndCloudMeta';
   const PUSH_DEBOUNCE_MS = 2500;
+  const PUSH_TIMEOUT_MS = 60000; // plus 1 s je 10.000 Zeichen
 
   let user = null;
   let pushTimer = null;
+  let flushing = null; // AbortSignal des laufenden Durchgangs
+  let nextPushAt = 0; // erste Aenderung waehrend des Durchgangs + 2,5 s
   let dmDirty = false;
   let channel = null;
   let dmEcho = null;
@@ -155,18 +158,20 @@
   };
 
   /* ---- Cloud-Sync ------------------------------------------------------- */
-  function schedulePush() {
+  function schedulePush(wait = PUSH_DEBOUNCE_MS) {
+    if (flushing) { nextPushAt = nextPushAt || Date.now() + wait; return; }
     if (pushTimer) return;
-    pushTimer = setTimeout(flushPush, PUSH_DEBOUNCE_MS);
+    pushTimer = setTimeout(flushPush, wait);
   }
 
-  async function pushDm() {
+  async function pushDm(uid, signal) {
     dmDirty = false;
     const dmState = safeDmState();
     const dmPayload = isDataObject(dmState) ? dmState : {};
     const key = canon(dmPayload);
     if (cloud(DM).known === key) return;
-    const { error, data: pushedDmRows } = await upload(DM, key, client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at'));
+    const { error, data: pushedDmRows } = await upload(DM, key, client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at').abortSignal(signal));
+    if (user && user.id !== uid) return;
     if (error) {
       dmDirty = true;
       console.warn('DM-Sync fehlgeschlagen:', error.message);
@@ -179,13 +184,43 @@
     dmEcho = dmIso;
   }
 
+  /* Immer nur ein Durchgang gleichzeitig. Aenderungen waehrenddessen loesen danach den
+   * naechsten aus. Fehlgeschlagenes wartet auf die naechste Aenderung oder 'online'. */
   async function flushPush() {
     if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
     if (!user) return;
+    if (flushing) { schedulePush(); return; }
     const ids = [...dirty].filter(isValidSlotId);
+    const size = ids.reduce((n, id) => n + (L.readSlotRaw(id) || '').length, 0);
     dirty.clear();
+    const abort = new AbortController();
+    const signal = flushing = abort.signal;
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        // Ergebnis unbekannt: alles wieder vormerken, sicher Bekanntes wird uebersprungen.
+        if (flushing === signal) { ids.forEach(id => dirty.add(id)); dmDirty = true; }
+        abort.abort();
+        resolve();
+      }, PUSH_TIMEOUT_MS + size / 10);
+    });
+    try {
+      await Promise.race([pushDirty(ids, signal), timeout]);
+    } finally {
+      clearTimeout(timer);
+      if (flushing === signal) { // sonst hat stopSync() den Durchgang schon abgeloest
+        flushing = null;
+        const wait = nextPushAt - Date.now();
+        if (nextPushAt) schedulePush(Math.min(PUSH_DEBOUNCE_MS, Math.max(0, wait)));
+        nextPushAt = 0;
+      }
+    }
+  }
+
+  async function pushDirty(ids, signal) {
+    const uid = user.id;
     const failed = new Set();
-    await Promise.all(ids.map(async (id) => {
+    const pushSlot = async (id) => {
       const raw = L.readSlotRaw(id);
       if (raw === null || raw === undefined) return;
       let payload;
@@ -199,7 +234,8 @@
         slot_id: id,
         name: safeName,
         data: payload,
-      }).select('slot_id,updated_at'));
+      }).select('slot_id,updated_at').abortSignal(signal));
+      if (user && user.id !== uid) return; // inzwischen anderes Konto
       if (error) {
         failed.add(id);
         console.warn('Cloud-Sync (Slot ' + id + ') fehlgeschlagen:', error.message);
@@ -211,9 +247,10 @@
       markSlotUpdated(id, pushedIso);
       ownEcho.set(id, pushedIso);
       pruneEchoes();
-    }));
-    if (dmDirty) await pushDm();
-    failed.forEach(x => dirty.add(x));
+    };
+    await Promise.all(ids.map(id => pushSlot(id).catch(() => { failed.add(id); })));
+    if (user && user.id === uid) failed.forEach(x => dirty.add(x));
+    if (dmDirty && flushing === signal) await pushDm(uid, signal);
   }
 
   function pruneEchoes() {
@@ -450,6 +487,8 @@
   function stopSync() {
     unsubscribeRealtime();
     user = null;
+    flushing = null;
+    nextPushAt = 0;
     dirty.clear();
     dmDirty = false;
     cloudState.forEach((c, id) => forget(id));
@@ -499,5 +538,5 @@
     else updateAuthUI();
   }).catch(() => updateAuthUI());
 
-  window.addEventListener('online', () => { if (user && (dirty.size || dmDirty)) schedulePush(); });
+  window.addEventListener('online', () => { if (user && (flushing || dirty.size || dmDirty)) schedulePush(); });
 })();
