@@ -338,7 +338,7 @@
       if (raw === null) return;
       let payload;
       try { payload = JSON.parse(raw); } catch (e) { return; }
-      if (!isDataObject(payload)) payload = {};
+      if (!isDataObject(payload)) return; // beschädigt: nie als leeren Bogen hochladen
       const safeName = slotNameOf(raw).slice(0, 120);
       const key = contentKey(safeName, payload);
       const settle = () => { if (localKey(id) === key) changeMeta(m => { delete m.unsent[id]; }); };
@@ -382,6 +382,17 @@
     uiToast(`„${name}“ wurde auch auf einem anderen Gerät geändert. Deine Fassung von hier liegt jetzt als „${data.charaktername}“ daneben.`, 'info', { sticky: true });
   }
 
+  /* Bei vollem Speicher weicht der gesicherte beschädigte Text der lesbaren Fassung. */
+  function writeOverDamaged(slotId, data) {
+    try { L.writeSlot(slotId, data); } catch (e) {
+      const key = 'dndBad_' + slotId;
+      const bad = localStorage.getItem(key);
+      if (bad === null) throw e;
+      localStorage.removeItem(key);
+      try { L.writeSlot(slotId, data); } catch (e2) { localStorage.setItem(key, bad); throw e2; }
+    }
+  }
+
   /* Eine Remote-Zeile in den lokalen Stand überführen; true, wenn der aktive Slot neu geladen
    * werden muss. sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand.
    * live: beide Geräte sind gerade verbunden, dann gewinnt die ungesendete Eingabe hier. */
@@ -411,7 +422,7 @@
 
     try {
       if (local !== null && m.unsent[slotId]) keepLocalCopy(slotId);
-      L.writeSlot(slotId, row.data);
+      writeOverDamaged(slotId, row.data);
     } catch (e) {
       console.warn('Charakter aus der Cloud passt nicht in den Speicher:', e);
       uiToast(`„${row.name || 'Unbenannter Held'}“ konnte nicht geladen werden, der Speicher dieses Browsers ist voll.`, 'error');

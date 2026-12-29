@@ -104,11 +104,13 @@
       teuflingsblut:{t:'Teuflingsblut (Tiefling)',img:'😈',body:'+2 CHA, +1 INT. Höllenresistenz (Feuer), Thaumaturgie, Dunkelsicht. Dramatisch.',links:['hexenmeister','mensch']},
       drachenkind:{t:'Drachenkind',img:'🐲',body:'+2 STR, +1 CHA. Odemwaffe (Element nach Drache) + Schadensresistenz. Stolz.',links:['halbork','jungdrache']},
     };
-    let dmHP = {};
-    function loadDmHP() {
-      try { dmHP = JSON.parse(localStorage.getItem('dndDM_HP')) || {}; } catch (e) { dmHP = {}; }
+    function readDmHP() {
+      try {
+        const v = JSON.parse(localStorage.getItem('dndDM_HP'));
+        return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+      } catch (e) { return {}; }
     }
-    loadDmHP();
+    let dmHP = readDmHP();
 
     function saveDmHP() {
       try {
@@ -803,8 +805,11 @@
       showDMTab(saved);
     }
 
-    /* Ein anderes Gerät hat den DM-Stand geändert. */
-    document.addEventListener('dnd-dm-synced', () => {
-      loadDmHP();
-      renderCreatures();
-    });
+    /* ---- DM-State von anderen Geräten (Cloud-Sync) und Tabs übernehmen ----
+     * Nur lesen und anzeigen, nie speichern: sonst löst jedes Update einen Upload aus. */
+    function refreshDmHP() {
+      dmHP = readDmHP();
+      if (dmInitDone) renderCreatures();
+    }
+    document.addEventListener('dnd-dm-synced', refreshDmHP);
+    window.addEventListener('storage', e => { if (e.key === 'dndDM_HP') refreshDmHP(); });
