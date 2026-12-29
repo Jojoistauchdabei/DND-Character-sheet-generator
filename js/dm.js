@@ -487,6 +487,8 @@
       const now = performance.now();
       const dt = Math.min(0.05, (now - d.last) / 1000 || 0.016);
       d.last = now;
+      const page = document.getElementById('pageDM');
+      if (page && !page.classList.contains('active')) return; // andere Seite offen: nichts zeichnen
       const panel = document.getElementById('dmDice');
       if (panel && !panel.classList.contains('active')) return;
       const speed = Math.hypot(d.vx, d.vy, d.vz);
