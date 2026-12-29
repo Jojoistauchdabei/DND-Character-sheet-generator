@@ -21,6 +21,14 @@
   const dirty = new Set();
   const ownEcho = new Map();
   const ownDeleteEcho = new Map();
+  /* Was wir ueber die Cloud wissen, je Slot (und DM, '#' kommt in Slot-IDs nicht vor):
+   *   known  Inhalt, der sicher in der Cloud steht (sonst null: im Zweifel hochladen)
+   *   rev    zaehlt Upload-Start, Upload-Ende und fremde Aenderungen, wird nie zurueckgesetzt
+   *   open   laufende Uploads (auch ueber Abmelden hinweg), key: Inhalt des letzten
+   * Regel: Eine Antwort (Upload oder Pull) setzt known nur, wenn rev seit dem Absenden
+   * gleich blieb und kein anderer Upload laeuft. Nur im Speicher, nie speichern. */
+  const DM = '#dm';
+  const cloudState = new Map();
 
   function readMeta() {
     try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch (e) { return {}; }
@@ -38,6 +46,46 @@
   }
   function safeDmState() {
     try { return JSON.parse(localStorage.getItem('dndDM_HP') || '{}'); } catch (e) { return {}; }
+  }
+  function isDataObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  /* JSON mit sortierten Schluesseln, weil jsonb die Reihenfolge aendert. */
+  function canon(v) {
+    return JSON.stringify(v, (k, x) => isDataObject(x)
+      ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x);
+  }
+  function contentKey(name, data) { return canon([String(name || ''), data]); }
+  function localKey(id) {
+    const raw = L.readSlotRaw(id);
+    try {
+      const data = JSON.parse(raw);
+      return isDataObject(data) ? contentKey(slotNameOf(raw).slice(0, 120), data) : null;
+    } catch (e) { return null; }
+  }
+  function cloud(id) {
+    if (!cloudState.has(id)) cloudState.set(id, { known: null, rev: 0, open: 0, key: null });
+    return cloudState.get(id);
+  }
+  function forget(id) { const c = cloud(id); c.known = null; c.rev++; }
+  function isOwnEcho(id, key) { const c = cloud(id); return c.open > 0 && c.key === key; }
+  async function upload(id, key, query) {
+    const c = cloud(id);
+    const uid = user.id;
+    forget(id);
+    const rev = c.rev;
+    c.key = key;
+    c.open++;
+    let res;
+    try { res = await query; } catch (e) { res = { error: e }; }
+    const sure = c.rev === rev;
+    forget(id);
+    c.open--;
+    if (!res.error && sure) c.known = key;
+    // Ueberschneidung: unklar, was zuletzt in der Cloud ankam, also noch einmal hochladen.
+    if (!res.error && !sure && !c.open && user && user.id === uid) {
+      if (id === DM) dmDirty = true; else dirty.add(id);
+      schedulePush();
+    }
+    return res;
   }
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -114,8 +162,11 @@
 
   async function pushDm() {
     dmDirty = false;
-    const dmPayload = safeDmState();
-    const { error, data: pushedDmRows } = await client.from('dm_state').upsert({ user_id: user.id, data: (dmPayload && typeof dmPayload === 'object' && !Array.isArray(dmPayload)) ? dmPayload : {} }).select('updated_at');
+    const dmState = safeDmState();
+    const dmPayload = isDataObject(dmState) ? dmState : {};
+    const key = canon(dmPayload);
+    if (cloud(DM).known === key) return;
+    const { error, data: pushedDmRows } = await upload(DM, key, client.from('dm_state').upsert({ user_id: user.id, data: dmPayload }).select('updated_at'));
     if (error) {
       dmDirty = true;
       console.warn('DM-Sync fehlgeschlagen:', error.message);
@@ -141,12 +192,14 @@
       try { payload = JSON.parse(raw); } catch (e) { return; }
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
       const safeName = String(slotNameOf(raw) || '').slice(0, 120);
-      const { error, data: pushedRows } = await client.from('sheets').upsert({
+      const key = contentKey(safeName, payload);
+      if (cloud(id).known === key) return;
+      const { error, data: pushedRows } = await upload(id, key, client.from('sheets').upsert({
         user_id: user.id,
         slot_id: id,
         name: safeName,
         data: payload,
-      }).select('slot_id,updated_at');
+      }).select('slot_id,updated_at'));
       if (error) {
         failed.add(id);
         console.warn('Cloud-Sync (Slot ' + id + ') fehlgeschlagen:', error.message);
@@ -169,10 +222,15 @@
     [...ownDeleteEcho.entries()].forEach(([id, ts]) => { if (now - ts > 20000) ownDeleteEcho.delete(id); });
   }
 
-  /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live). */
-  function adoptRemoteRow(row) {
+  /* Eine Remote-Zeile in den lokalen Stand ueberfuehren (Pull und Live).
+   * sure: der Inhalt der Zeile ist sicher der aktuelle Cloud-Stand. */
+  function adoptRemoteRow(row, sure) {
     if (!row || !isValidSlotId(row.slot_id)) return { touched: false, indexChanged: false };
+    // Realtime laesst bei Aenderungen ueber 1 MB grosse Felder weg: solche Zeilen nie uebernehmen.
+    if (!isDataObject(row.data)) return { touched: false, indexChanged: false };
     const slotId = row.slot_id;
+    const key = contentKey(row.name, row.data);
+    forget(slotId);
     const iso = row.updated_at || '';
     let touched = false;
     let indexChanged = false;
@@ -187,12 +245,13 @@
     }
     const metaIso = (readMeta().slots || {})[slotId] || '';
     if (!iso || new Date(iso) > new Date(metaIso || 0)) {
-      const payload = (row.data && typeof row.data === 'object' && !Array.isArray(row.data)) ? row.data : {};
-      L.writeSlot(slotId, payload);
+      L.writeSlot(slotId, row.data);
       markSlotUpdated(slotId, iso);
+      if (sure) cloud(slotId).known = key; else dirty.add(slotId);
       if (slotId === L.getActiveSlotId()) touched = true;
     } else {
-      dirty.add(slotId);
+      if (sure && +new Date(iso) === +new Date(metaIso)) cloud(slotId).known = key;
+      if (cloud(slotId).known !== localKey(slotId)) dirty.add(slotId);
     }
     if (indexChanged) {
       L.setSlotIndex(idx);
@@ -204,6 +263,7 @@
   /* Remote-Gerät hat einen Slot gelöscht. Lokal mitlöschen, außer wenn hier
    * ungesendete Änderungen liegen (die werden danach wieder hochgeladen). */
   function processRemoteDelete(slotId) {
+    forget(slotId);
     if (!isValidSlotId(slotId) || dirty.has(slotId)) return;
     const idx = L.getSlotIndex();
     const rest = idx.filter(s => s.id !== slotId);
@@ -227,13 +287,21 @@
     }
   }
 
+  /* Aktiven Slot neu laden. updateCalcs() speichert dabei; war der Slot vorher
+   * gleich dem Cloud-Stand, ist das keine echte Aenderung und kein Upload noetig. */
+  function reloadActive() {
+    const id = L.getActiveSlotId();
+    const clean = cloud(id).known !== null && cloud(id).known === localKey(id);
+    if (typeof resetForm === 'function') resetForm();
+    L.load();
+    if (typeof updateCalcs === 'function') updateCalcs();
+    if (!clean) return;
+    cloud(id).known = localKey(id);
+    dirty.delete(id);
+  }
+
   function applyRemoteActive(row) {
-    const res = adoptRemoteRow(row);
-    if (res.touched) {
-      if (typeof resetForm === 'function') resetForm();
-      L.load();
-      if (typeof updateCalcs === 'function') updateCalcs();
-    }
+    if (adoptRemoteRow(row, !cloud(row.slot_id).open).touched) reloadActive();
   }
 
   /* ---- Realtime (Live-Sync über WebSocket) -------------------------------- */
@@ -260,6 +328,10 @@
               return;
             }
           }
+          if (isDataObject(row.data) && isOwnEcho(row.slot_id, contentKey(row.name, row.data))) {
+            markSlotUpdated(row.slot_id, row.updated_at || '');
+            return;
+          }
           applyRemoteActive(row);
         } catch (e) {
           console.warn('Live-Sync (sheets) Fehler:', (e && e.message) || e);
@@ -268,14 +340,18 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_state', filter: userFilter }, (payload) => {
         try {
           const row = (payload.new && typeof payload.new === 'object') ? payload.new : null;
-          if (!row || !row.data) return;
-          if (String(row.updated_at || '') === String(dmEcho)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
+          if (payload.eventType === 'DELETE') forget(DM);
+          if (!row || !isDataObject(row.data)) return;
+          const key = canon(row.data);
+          if (String(row.updated_at || '') === String(dmEcho) || isOwnEcho(DM, key)) { dmEcho = null; markDmUpdated(row.updated_at || ''); return; }
+          forget(DM);
           const m = readMeta();
           if (row.updated_at && new Date(row.updated_at) > new Date(m.dm || 0)) {
             try {
-              localStorage.setItem('dndDM_HP', JSON.stringify((row.data && typeof row.data === 'object') ? row.data : {}));
+              localStorage.setItem('dndDM_HP', JSON.stringify(row.data));
             } catch (e) {}
             markDmUpdated(row.updated_at);
+            if (!cloud(DM).open) cloud(DM).known = key;
             document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
           }
         } catch (e) {
@@ -299,11 +375,17 @@
 
   async function pullMerge() {
     pruneEchoes();
+    const startUser = user;
+    // Stand beim Absenden merken: Pull-Inhalt gilt nur, wenn sich seitdem nichts getan hat.
+    const snapshot = () => new Map([...cloudState].map(([id, c]) => [id, c.rev]));
+    const unchanged = (before, id) => !cloud(id).open && cloud(id).rev === (before.get(id) || 0);
+    let before = snapshot();
     let rows = null, pullErr = null;
     try {
       const res = await client.from('sheets').select('slot_id,name,data,updated_at');
       rows = res.data; pullErr = res.error;
     } catch (e) { pullErr = e; }
+    if (user !== startUser) return; // inzwischen abgemeldet oder anderes Konto
     if (pullErr) throw pullErr;
 
     const m = readMeta();
@@ -313,11 +395,11 @@
     (rows || []).forEach(row => {
       if (!isValidSlotId(row && row.slot_id)) return;
       remoteIds.add(row.slot_id);
-      const r = adoptRemoteRow(row);
+      const r = adoptRemoteRow(row, unchanged(before, row.slot_id));
       if (r.touched) activeTouched = true;
     });
 
-    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) dirty.add(s.id); });
+    L.getSlotIndex().forEach(s => { if (!remoteIds.has(s.id)) { forget(s.id); dirty.add(s.id); } });
     const idx = L.getSlotIndex();
     if (!L.getActiveSlotId() && idx.length > 0) {
       L.setActiveSlotId(idx[0].id);
@@ -326,27 +408,30 @@
 
     let dmTouched = false;
     try {
+      before = snapshot();
       const { data: dmRow, error: dmErr } = await client.from('dm_state').select('data,updated_at').maybeSingle();
-      if (!dmErr) {
+      if (user !== startUser) return;
+      if (!dmErr && (!dmRow || isDataObject(dmRow.data))) {
+        const sure = unchanged(before, DM);
+        forget(DM);
         const metaIso = m.dm || '';
         if (dmRow && dmRow.updated_at && new Date(dmRow.updated_at) > new Date(metaIso || 0)) {
           try {
-            localStorage.setItem('dndDM_HP', JSON.stringify((dmRow.data && typeof dmRow.data === 'object') ? dmRow.data : {}));
+            localStorage.setItem('dndDM_HP', JSON.stringify(dmRow.data));
           } catch (e) {}
           markDmUpdated(dmRow.updated_at);
+          if (sure) cloud(DM).known = canon(dmRow.data); else dmDirty = true;
           dmTouched = true;
         } else {
+          const same = dmRow && +new Date(dmRow.updated_at) === +new Date(metaIso);
+          if (sure && same) cloud(DM).known = canon(dmRow.data);
           dmDirty = true;
         }
       }
     } catch (e) {}
 
     L.renderSlotOptions();
-    if (activeTouched) {
-      if (typeof resetForm === 'function') resetForm();
-      L.load();
-      if (typeof updateCalcs === 'function') updateCalcs();
-    }
+    if (activeTouched) reloadActive();
     if (dmTouched) document.dispatchEvent(new CustomEvent('dnd-dm-synced'));
 
     if ([...dirty].length || dmDirty) schedulePush();
@@ -367,6 +452,7 @@
     user = null;
     dirty.clear();
     dmDirty = false;
+    cloudState.forEach((c, id) => forget(id));
     ownEcho.clear();
     ownDeleteEcho.clear();
     updateAuthUI();
@@ -383,6 +469,7 @@
     onLocalDelete(id) {
       if (!user || !isValidSlotId(id)) return;
       dirty.delete(id);
+      forget(id);
       ownEcho.delete(id);
       ownDeleteEcho.set(id, Date.now());
       const m = readMeta();
