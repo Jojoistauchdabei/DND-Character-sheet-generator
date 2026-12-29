@@ -1,5 +1,5 @@
 /* D&D Charakterbogen – Service Worker (App-Shell offline). */
-const CACHE = 'dnd-char-v42';
+const CACHE = 'dnd-char-v43';
 const ASSETS = [
   'index.html',
   'wiki.html',
